@@ -18,6 +18,13 @@
 - เครื่องใหม่: เปิดแอป → หน้าเข้าสู่ระบบ → **นำเข้าไฟล์สำรอง** → ใส่รหัสผ่านเดิม
 - ก่อนลบกลุ่ม/หุ้น/ล้างข้อมูล/นำเข้าไฟล์ ระบบเก็บ "จุดกู้คืน" ไว้ให้อัตโนมัติ (หน้าตั้งค่า)
 
+## กราฟราคา
+
+- กราฟย่อ 5 ปีในแถวหุ้น · แท็บ **กราฟ** เทียบทุกตัว · แตะหุ้นเพื่อดูกราฟเต็ม (6 เดือน / 1 ปี / 3 ปี / 5 ปี) พร้อมจุดสัปดาห์ที่ซื้อ
+- ราคามาจาก `data/prices.json` บนเว็บของแอปเอง — GitHub Actions ดึงจาก Yahoo Finance ทุกวันทำการ (05:30 น. เวลาไทย) มือถือไม่ได้ต่อไปที่อื่น
+- **เพิ่มหุ้นที่จะดึงราคา**: แก้ `data/symbols.json` (ใช้ชื่อแบบ Yahoo เช่น `BRK-B`) แล้ว push — หรือกดรันเองที่แท็บ Actions → *Update prices & deploy*
+- ดึงราคาในเครื่อง: `node scripts/fetch-prices.mjs`
+
 ## โครงไฟล์
 
 ```
@@ -26,6 +33,12 @@ css/app.css
 js/app.js               หน้าจอ / การทำงาน
 js/store.js             อ่าน-เขียนข้อมูล (localStorage) + ไฟล์สำรอง + จุดกู้คืน
 js/auth.js              ผู้ใช้ในเครื่อง (PBKDF2) + log การเข้าระบบ
+js/prices.js            โหลดราคาจาก data/prices.json
+js/chart.js             วาดกราฟ SVG (กราฟย่อ / กราฟเต็ม + crosshair)
+data/symbols.json       รายชื่อหุ้นที่ดึงราคา
+data/prices.json        ราคาปิดรายสัปดาห์ 5 ปี (อัปเดตอัตโนมัติ)
+scripts/fetch-prices.mjs  สคริปต์ดึงราคา (ใช้ใน GitHub Actions)
+.github/workflows/      ดึงราคา + deploy ขึ้น GitHub Pages
 manifest.webmanifest    ข้อมูลแอปสำหรับติดตั้ง
 sw.js                   service worker — เปิดได้แม้ไม่มีเน็ต
 icons/

@@ -1,8 +1,10 @@
 // app.js — หน้าจอและการทำงานของ My-Port
 import * as store from './store.js';
 import * as auth from './auth.js';
+import * as prices from './prices.js';
+import { sparkline, lineChart, attachCharts, pctText, dirClass } from './chart.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -11,6 +13,7 @@ const state = {
   tab: 'port',
   filter: 'all',
   loginMode: 'login',
+  range: '5Y',
   persisted: false,
   installPrompt: null,
 };
@@ -100,6 +103,7 @@ function commitSoon() {
 const ICON = {
   port: '<svg viewBox="0 0 24 24"><path d="M12 3v9h9A9 9 0 1 1 12 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15V3.5Z" fill="currentColor"/></svg>',
   history: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  chart: '<svg viewBox="0 0 24 24"><path d="M3 20h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M4 16l5-5 4 3 7-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
 };
 
@@ -147,7 +151,8 @@ function renderLogin(msg = '', username = '') {
 function render() {
   if (!state.user) return renderLogin();
   if (state.filter !== 'all' && !groupById(state.filter)) state.filter = 'all';
-  const body = state.tab === 'history' ? renderHistory() : state.tab === 'settings' ? renderSettings() : renderPort();
+  const body =
+    state.tab === 'history' ? renderHistory() : state.tab === 'settings' ? renderSettings() : state.tab === 'chart' ? renderCharts() : renderPort();
   $('#app').innerHTML = `
   <div class="shell">
     <header class="top">
@@ -159,11 +164,75 @@ function render() {
     </header>
     <main class="main">${body}</main>
     <nav class="tabbar">
-      ${[['port', 'พอร์ต'], ['history', 'ประวัติ'], ['settings', 'ตั้งค่า']]
+      ${[['port', 'พอร์ต'], ['chart', 'กราฟ'], ['history', 'ประวัติ'], ['settings', 'ตั้งค่า']]
         .map(([k, label]) => `<button class="${state.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${ICON[k]}<span>${label}</span></button>`)
         .join('')}
     </nav>
   </div>`;
+  attachCharts($('#app'));
+}
+
+/* ---------- กราฟ ---------- */
+const rangeChips = () => `
+  <div class="range-chips" role="group" aria-label="ช่วงเวลา">
+    ${prices.RANGES.map((r) => `<button class="chip ${state.range === r.id ? 'on' : ''}" data-act="range" data-id="${r.id}">${r.label}</button>`).join('')}
+  </div>`;
+
+const priceNote = () =>
+  prices.updatedAt()
+    ? `<p class="muted small">ราคาอัปเดต ${esc(thDateTime(prices.updatedAt()))} · ที่มา Yahoo Finance · ราคาเป็นสกุลเงินของตลาด (ส่วนใหญ่ USD)</p>`
+    : '<p class="muted small">กำลังโหลดราคา… (ต้องมีเน็ตครั้งแรก)</p>';
+
+const purchaseDaysOf = (sid) => purchasesOf(sid).map((p) => Math.floor(Date.parse(p.date) / 86400000));
+
+// เนื้อหากราฟในหน้าหุ้น (แทนที่เฉพาะกล่องนี้เมื่อเปลี่ยนช่วงเวลา)
+function stockChartInner(s) {
+  if (!prices.ready()) return `${rangeChips()}<p class="muted small center chart-empty">กำลังโหลดราคา…</p>`;
+  const ser = prices.series(s.symbol, state.range);
+  if (!ser) {
+    return `<p class="muted small chart-empty">ยังไม่มีข้อมูลราคาของ <b>${esc(s.symbol)}</b> — ตรวจชื่อหุ้นให้ตรงกับตลาด (เช่น BRK-B) หรือแจ้งผู้ดูแลให้เพิ่มหุ้นนี้ในรายการดึงราคา</p>`;
+  }
+  return `${rangeChips()}${ser.name ? `<p class="muted small chart-name">${esc(ser.name)}</p>` : ''}${lineChart(ser, { purchaseDays: purchaseDaysOf(s.id) })}${priceNote()}`;
+}
+
+function renderCharts() {
+  const groups = groupsSorted();
+  if (!groups.length) return `<div class="card empty"><div class="empty-ic">📊</div><h3>ยังไม่มีหุ้น</h3><p>เพิ่มกลุ่มและหุ้นในหน้าพอร์ตก่อน แล้วกราฟจะแสดงที่นี่</p></div>`;
+  const rangeLabel = prices.RANGES.find((r) => r.id === state.range)?.label || '';
+  let html = `${rangeChips()}${priceNote()}`;
+  for (const g of groups) {
+    const stocks = stocksOf(g.id);
+    if (!stocks.length) continue;
+    html += `
+    <section class="card chart-group" style="--gc:${esc(g.color)}">
+      <div class="cg-head"><i class="dot"></i><b>${esc(g.name)}</b><span class="muted small">เปลี่ยนแปลง ${esc(rangeLabel)}</span></div>
+      ${stocks.map((s) => {
+        const ser = prices.ready() ? prices.series(s.symbol, state.range) : null;
+        const c = ser ? prices.change(ser) : null;
+        return `
+        <button class="cg-row" data-act="stock-open" data-id="${s.id}">
+          <span class="cg-name"><b>${esc(s.symbol)}</b><small>${esc(s.description || ser?.name || '')}</small></span>
+          <span class="cg-spark">${ser ? sparkline(ser, 96, 30) : '<small class="muted">ไม่มีข้อมูล</small>'}</span>
+          <span class="cg-val">${c ? `<b class="${dirClass(c.pct)}">${pctText(c.pct)}</b><small>${ser.cur === 'USD' ? '$' : ''}${c.last.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</small>` : ''}</span>
+        </button>`;
+      }).join('')}
+    </section>`;
+  }
+  return html + '<p class="muted small center">แตะที่หุ้นเพื่อดูกราฟเต็ม เลื่อนนิ้วบนกราฟเพื่อดูราคาแต่ละสัปดาห์</p>';
+}
+
+// ราคาโหลดเสร็จ → วาดกราฟที่แสดงอยู่ใหม่ (ไม่รบกวนตอนกำลังพิมพ์)
+function refreshPrices() {
+  if (!state.user) return;
+  const box = $('#sheet-root .chart-box');
+  if (box) {
+    const s = stockById(box.dataset.sid);
+    if (s) {
+      box.innerHTML = stockChartInner(s);
+      attachCharts(box);
+    }
+  }
+  if (!document.activeElement?.matches('input, select, textarea') && (state.tab === 'port' || state.tab === 'chart')) render();
 }
 
 function renderPort() {
@@ -235,13 +304,21 @@ function renderGroup(g) {
   </section>`;
 }
 
+// กราฟย่อ 5 ปีในแถวหุ้น + ลูกศรทิศทาง (ไม่ใช้สีอย่างเดียว)
+function rowSpark(s) {
+  const ser = prices.ready() ? prices.series(s.symbol, '5Y') : null;
+  if (!ser) return '';
+  const c = prices.change(ser);
+  return `${sparkline(ser)}<i class="sdir ${dirClass(c.pct)}" title="5 ปี ${pctText(c.pct)}">${c.pct >= 0 ? '▲' : '▼'}</i>`;
+}
+
 function renderStockRow(s) {
   const b = boughtThisMonth(s);
   const d = draftOf(s);
   return `
   <div class="srow">
     <button class="sname" data-act="stock-open" data-id="${s.id}">
-      <b>${esc(s.symbol)}</b>
+      <span class="sline"><b>${esc(s.symbol)}</b>${rowSpark(s)}</span>
       <small>${esc(s.description || (s.perRound ? `ต่อรอบ ${fmtShort(s.perRound)} บาท` : 'แตะเพื่อแก้ไข'))}</small>
     </button>
     <input class="amt" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่จะซื้อ ${esc(s.symbol)} รอบนี้">
@@ -484,8 +561,10 @@ function stockSheet(s, gid) {
         <button class="btn danger-ghost small" data-act="stock-del" data-id="${s.id}">🗑 ลบหุ้นนี้</button>
       </div>`;
   }
+  const chartHtml = isNew ? '' : `<div class="chart-box" data-sid="${s.id}">${stockChartInner(s)}</div>`;
   openSheet(`
     <h3>${isNew ? 'เพิ่มหุ้น' : esc(s.symbol)}</h3>
+    ${chartHtml}
     <form data-form="stock" data-id="${isNew ? '' : s.id}" class="form" novalidate>
       <label>ชื่อหุ้น (ตัวย่อ)<input name="symbol" value="${esc(v.symbol)}" maxlength="12" autocapitalize="characters" autocorrect="off" spellcheck="false" required placeholder="เช่น TSLA"></label>
       <label>รายละเอียด<input name="description" value="${esc(v.description)}" maxlength="80" placeholder="เช่น รถยนต์ไฟฟ้า"></label>
@@ -503,6 +582,7 @@ function stockSheet(s, gid) {
       </div>
     </form>
     ${extra}`);
+  attachCharts($('#sheet-root'));
 }
 
 async function deleteStock(s) {
@@ -781,6 +861,20 @@ document.addEventListener('click', async (e) => {
       state.filter = id;
       render();
       break;
+    case 'range': {
+      state.range = id;
+      const box = el.closest('.chart-box');
+      if (box) {
+        const s = stockById(box.dataset.sid);
+        if (s) {
+          box.innerHTML = stockChartInner(s);
+          attachCharts(box);
+        }
+      } else {
+        render();
+      }
+      break;
+    }
     case 'user-menu':
       openSheet(`
         <h3>${esc(state.user.username)}</h3>
@@ -1164,3 +1258,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 const u = auth.currentUser();
 if (u) enterAs(u);
 else render();
+prices.load().then(refreshPrices);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') prices.load().then(refreshPrices); // โหลดใหม่ถ้าเก่ากว่า 6 ชม.
+});

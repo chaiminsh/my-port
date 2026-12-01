@@ -246,3 +246,56 @@ input[readonly] { opacity: .7; }
 .update-bar { pointer-events: auto; display: flex; align-items: center; gap: 14px; background: var(--accent); color: #062033; border-radius: 12px; padding: 10px 14px; font-size: 14px; font-weight: 600; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
 .update-bar button { background: #062033; color: #fff; border-radius: 8px; padding: 6px 12px; font-weight: 700; }
 .steps + .banner { display: block; margin-top: 10px; }
+
+/* ---------- charts ---------- */
+:root { --chart-line: #7cc4ff; --buy: #ffb020; }
+.sline { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.spark { flex: 0 1 auto; min-width: 0; overflow: visible; }
+.spark.up, .sdir.up { color: var(--up); }
+.spark.down, .sdir.down { color: var(--down); }
+.sdir { font-style: normal; font-size: 9px; line-height: 1; margin-left: -3px; }
+.range-chips { display: flex; gap: 6px; margin: 2px 0 10px; overflow-x: auto; scrollbar-width: none; }
+.range-chips .chip { padding: 6px 12px; font-size: 13px; }
+.range-chips .chip.on { background: var(--text); border-color: var(--text); color: #111; }
+.chart-box { margin: 0 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.chart-name { margin: -4px 0 6px; }
+.chart-empty { padding: 12px 0; margin: 0; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.chart .grid { stroke: #2a2a2f; stroke-width: 1; }
+.chart .axis { fill: var(--dim); font-size: 10.5px; font-family: inherit; }
+.chart .price-line { stroke: var(--chart-line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .buy-dot { fill: var(--buy); stroke: var(--panel); stroke-width: 2; }
+.chart .xhair { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .xdot { fill: var(--chart-line); stroke: var(--panel); stroke-width: 2; }
+.chart .tip {
+  position: absolute; top: 0; transform: translateX(-50%); pointer-events: none;
+  background: #f1f1f4; color: #111; border-radius: 8px; padding: 4px 8px; font-size: 12px; line-height: 1.3;
+  display: flex; flex-direction: column; align-items: center; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.4);
+}
+.chart .tip[hidden] { display: none; }
+.chart .tip small { color: #555; font-size: 10.5px; }
+.chart-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); margin: 6px 0 8px; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.lg-line { display: inline-block; width: 16px; height: 2px; background: var(--chart-line); border-radius: 2px; }
+.lg-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--buy); }
+.chart-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-bottom: 6px; }
+.chart-stats div { background: var(--panel2); border-radius: 8px; padding: 5px 4px; text-align: center; min-width: 0; }
+.chart-stats small { display: block; color: var(--dim); font-size: 10.5px; }
+.chart-stats b { display: block; font-size: 12px; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-stats b.up { color: var(--up); }
+.chart-stats b.down { color: var(--down); }
+
+.chart-group { padding: 10px 12px 4px; border-top: 3px solid var(--gc); }
+.cg-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.cg-head span { margin-left: auto; }
+.cg-row { display: grid; grid-template-columns: minmax(0, 1fr) 100px 84px; gap: 8px; align-items: center; width: 100%; text-align: left; padding: 8px 0; border-top: 1px solid var(--line); }
+.cg-name { display: flex; flex-direction: column; min-width: 0; }
+.cg-name small { color: var(--dim); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cg-spark { display: flex; justify-content: center; }
+.cg-val { display: flex; flex-direction: column; align-items: flex-end; font-variant-numeric: tabular-nums; }
+.cg-val b { font-size: 13.5px; }
+.cg-val b.up { color: var(--up); }
+.cg-val b.down { color: var(--down); }
+.cg-val small { color: var(--muted); font-size: 11.5px; }
+@media (max-width: 360px) { .cg-row { grid-template-columns: minmax(0, 1fr) 80px 76px; } }

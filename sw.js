@@ -1,6 +1,6 @@
 // sw.js — เก็บไฟล์แอปไว้ในเครื่อง ให้เปิดได้แม้ไม่มีเน็ต
 // เปลี่ยน VERSION ทุกครั้งที่อัปเดตไฟล์แอป → มือถือจะเห็นปุ่ม "อัปเดต"
-const VERSION = 'myport-v1.0.0';
+const VERSION = 'myport-v1.1.0';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,9 @@ const ASSETS = [
   './js/app.js',
   './js/store.js',
   './js/auth.js',
+  './js/prices.js',
+  './js/chart.js',
+  './data/prices.json',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -34,6 +37,23 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  // ไฟล์ราคา (data/*.json): เอาจากเน็ตก่อน ถ้าไม่มีเน็ตใช้ของเดิมในเครื่อง
+  if (url.pathname.includes('/data/')) {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(VERSION).then((c) => c.put(req, copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || Response.error()))
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(
       (hit) =>
