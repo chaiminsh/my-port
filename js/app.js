@@ -4,7 +4,7 @@ import * as auth from './auth.js';
 import * as prices from './prices.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass } from './chart.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -132,9 +132,9 @@ function renderLogin(msg = '', username = '') {
       <button type="button" class="btn link wide" data-act="login-mode">${signup ? 'มีผู้ใช้แล้ว? เข้าสู่ระบบ' : 'ยังไม่มีผู้ใช้? สร้างผู้ใช้ใหม่'}</button>
     </form>
     <div class="card restore-card">
-      <b>มีไฟล์สำรองอยู่แล้ว?</b>
+      <b>มีข้อมูลสำรองอยู่แล้ว?</b>
       <p class="muted small">ใช้กู้คืนหรือย้ายมาเครื่องใหม่ — นำเข้าแล้วได้ทั้งผู้ใช้และข้อมูลล่าสุด</p>
-      <button type="button" class="btn ghost wide" data-act="import">⤒ นำเข้าไฟล์สำรอง</button>
+      <button type="button" class="btn ghost wide" data-act="import">⤒ นำเข้าข้อมูลสำรอง (ไฟล์ หรือ วางรหัส)</button>
     </div>
     ${!signup && users.length ? `
     <div class="known">
@@ -158,7 +158,7 @@ function render() {
     <header class="top">
       <div class="brand"><img src="icons/icon-192.png" alt=""><span>My-Port</span></div>
       <div class="top-actions">
-        <button class="backup-btn" data-act="export" aria-label="ส่งออกไฟล์สำรอง">⤓ สำรอง</button>
+        <button class="backup-btn" data-act="export" aria-label="สำรองข้อมูล">⤓ สำรอง</button>
         <button class="user-chip" data-act="user-menu">${esc(state.user.username)} <span aria-hidden="true">▾</span></button>
       </div>
     </header>
@@ -365,14 +365,14 @@ function renderHistory() {
 function installInfo() {
   if (isStandalone()) return '<p class="ok">✓ ติดตั้งแล้ว — เปิดจากไอคอนบนหน้าจอได้เลย</p>';
   if (state.installPrompt) return '<p class="muted">ติดตั้งเป็นแอปบนเครื่อง เปิดได้แม้ไม่มีเน็ต</p><button class="btn primary" data-act="install">ติดตั้งแอป</button>';
-  if (isIOS()) return '<ol class="steps"><li>เปิดหน้านี้ด้วย <b>Safari</b></li><li>แตะปุ่มแชร์ <b>□↑</b> ด้านล่าง</li><li>เลือก <b>เพิ่มไปยังหน้าจอโฮม</b> แล้วกด <b>เพิ่ม</b></li></ol><p class="banner small">iPhone แยกข้อมูลของ Safari กับแอปที่ติดตั้งออกจากกัน — ถ้ากรอกข้อมูลใน Safari ไว้แล้ว ให้กด <b>⤓ สำรอง</b> ก่อน แล้วไป <b>นำเข้าไฟล์สำรอง</b> ในแอปที่ติดตั้ง</p>';
+  if (isIOS()) return '<ol class="steps"><li>เปิดหน้านี้ด้วย <b>Safari</b></li><li>แตะปุ่มแชร์ <b>□↑</b> ด้านล่าง</li><li>เลือก <b>เพิ่มไปยังหน้าจอโฮม</b> แล้วกด <b>เพิ่ม</b></li></ol><p class="banner small">iPhone แยกข้อมูลของ Safari กับแอปที่ติดตั้งออกจากกัน — ถ้ากรอกข้อมูลใน Safari ไว้แล้ว ให้กด <b>⤓ สำรอง</b> ก่อน แล้วไป <b>นำเข้าข้อมูลสำรอง</b> ในแอปที่ติดตั้ง</p>';
   return '<ol class="steps"><li>เปิดหน้านี้ด้วย <b>Chrome</b></li><li>แตะเมนู <b>⋮</b> มุมขวาบน</li><li>เลือก <b>ติดตั้งแอป</b> หรือ <b>เพิ่มลงในหน้าจอหลัก</b></li></ol>';
 }
 
 function renderSettings() {
   const u = state.user;
   const logs = auth.logsOf(u.username).slice(0, 15);
-  const kindText = { login: 'เข้าสู่ระบบ', signup: 'สร้างผู้ใช้', logout: 'ออกจากระบบ', password: 'เปลี่ยนรหัสผ่าน', restore: 'นำเข้าไฟล์สำรอง' };
+  const kindText = { login: 'เข้าสู่ระบบ', signup: 'สร้างผู้ใช้', logout: 'ออกจากระบบ', password: 'เปลี่ยนรหัสผ่าน', restore: 'นำเข้าข้อมูลสำรอง' };
   const snaps = store.listSnapshots(u.id);
   return `
   <section class="card">
@@ -391,12 +391,12 @@ function renderSettings() {
     <h3>สำรองข้อมูล (ไฟล์)</h3>
     <p class="muted">สำรองล่าสุด: ${D().lastExport ? esc(thDateTime(D().lastExport)) : 'ยังไม่เคย'}</p>
     <div class="btns">
-      <button class="btn primary" data-act="export">⤓ ส่งออกไฟล์สำรอง</button>
-      <button class="btn ghost" data-act="import">⤒ นำเข้าจากไฟล์</button>
+      <button class="btn primary" data-act="export">⤓ สำรองข้อมูล</button>
+      <button class="btn ghost" data-act="import">⤒ นำเข้าข้อมูลสำรอง</button>
     </div>
     <ul class="muted small tips">
-      <li>ไฟล์สำรองมีทั้งผู้ใช้ (username + รหัสผ่านแบบเข้ารหัส) และข้อมูลทั้งหมด</li>
-      <li>ย้ายเครื่อง: เปิดแอปที่เครื่องใหม่ → หน้าเข้าสู่ระบบ → "นำเข้าไฟล์สำรอง" → ใส่รหัสผ่านเดิม</li>
+      <li>สำรองได้ 2 แบบ: ไฟล์ .txt หรือ "รหัสสำรอง" สำหรับคัดลอกไปวาง — ทั้งสองแบบมีผู้ใช้ (username + รหัสผ่านแบบเข้ารหัส) และข้อมูลทั้งหมด</li>
+      <li>ย้ายเครื่อง: เปิดแอปที่เครื่องใหม่ → หน้าเข้าสู่ระบบ → "นำเข้าข้อมูลสำรอง" → เลือกไฟล์หรือวางรหัส → ใส่รหัสผ่านเดิม</li>
       <li>นำเข้าจากหน้านี้จะ<b>แทนที่</b>ข้อมูลของผู้ใช้นี้ (มีจุดกู้คืนเก็บไว้ให้)</li>
       <li>เก็บไฟล์ไว้ที่ปลอดภัย เช่น Google Drive / iCloud / LINE Keep และสำรองเดือนละครั้ง</li>
     </ul>
@@ -655,16 +655,69 @@ function markExported() {
   render();
 }
 
-async function doExport() {
+// ส่งออก: เตรียมรหัสสำรองไว้ก่อน แล้วให้เลือก "ส่งเป็นไฟล์ .txt" หรือ "คัดลอกรหัส"
+// (เตรียมก่อนเพื่อให้การแชร์/คัดลอกเกิดทันทีที่แตะ — iPhone ไม่ยอมถ้ารอนาน)
+let exportCode = null;
+async function openExportSheet() {
   if (saveTimer) commit();
   const user = auth.listUsers().find((x) => x.id === state.user.id) || state.user; // ใช้รหัสผ่านล่าสุดเสมอ
-  const payload = store.buildExport(user, D());
-  const json = JSON.stringify(payload, null, 2);
-  const fname = `myport-${state.user.username}-${todayInput()}.json`;
-  const file = new File([json], fname, { type: 'application/json' });
+  exportCode = await store.encodeBackup(store.buildExport(user, D()));
+  const d = D();
+  openSheet(`
+    <h3>สำรองข้อมูล</h3>
+    <div class="sheet-body">
+      <p class="muted small">${esc(state.user.username)} · ${d.groups.length} กลุ่ม · ${d.stocks.length} หุ้น · ${d.purchases.length} รายการซื้อ</p>
+    </div>
+    <div class="export-opts">
+      <button class="opt" data-act="export-file">
+        <span class="opt-ic">📄</span>
+        <span><b>ส่ง / บันทึกเป็นไฟล์ (.txt)</b><small>ส่งเข้า LINE Keep, Drive, iCloud หรืออีเมลตัวเอง</small></span>
+      </button>
+      <button class="opt" data-act="export-copy">
+        <span class="opt-ic">📋</span>
+        <span><b>คัดลอกรหัสสำรอง</b><small>แล้ววางเก็บใน LINE Keep หรือ Notes — ง่ายสุดบนมือถือ</small></span>
+      </button>
+    </div>
+    <details class="code-peek"><summary>ดูรหัสสำรอง (${exportCode.length.toLocaleString('th-TH')} ตัวอักษร)</summary>
+      <textarea id="export-code" readonly rows="4">${esc(exportCode)}</textarea>
+    </details>
+    <p class="muted small">นำเข้า: หน้าเข้าสู่ระบบ → "นำเข้าข้อมูลสำรอง" → เลือกไฟล์ หรือวางรหัส</p>`);
+}
+
+async function exportCopy() {
+  if (!exportCode) return;
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(exportCode);
+    ok = true;
+  } catch {
+    // สำรอง: เลือกข้อความในช่องแล้วใช้คำสั่งคัดลอกแบบเก่า
+    const ta = $('#export-code');
+    if (ta) {
+      ta.closest('details').open = true;
+      ta.focus();
+      ta.select();
+      try { ok = document.execCommand('copy'); } catch { ok = false; }
+    }
+  }
+  if (ok) {
+    closeSheet();
+    markExported();
+    toast('คัดลอกรหัสสำรองแล้ว — ไปวางเก็บใน LINE Keep / Notes', { ms: 5000 });
+  } else {
+    toast('คัดลอกอัตโนมัติไม่ได้ — กดค้างที่รหัสแล้วเลือก "คัดลอก"', { ms: 5000 });
+  }
+}
+
+async function exportFile() {
+  if (!exportCode) return;
+  const content = `My-Port ข้อมูลสำรอง\nนำเข้า: เปิดแอป My-Port → หน้าเข้าสู่ระบบ → นำเข้าข้อมูลสำรอง → เลือกไฟล์นี้ (หรือคัดลอกรหัสบรรทัดล่างไปวาง)\n\n${exportCode}\n`;
+  const fname = `myport-${state.user.username}-${todayInput()}.txt`;
+  const file = new File([content], fname, { type: 'text/plain' });
   if (isMobile() && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: 'My-Port backup' });
+      closeSheet();
       markExported();
       toast('ส่งไฟล์สำรองแล้ว');
       return;
@@ -673,6 +726,7 @@ async function doExport() {
       // แชร์ไม่ได้ → ดาวน์โหลดแทน
     }
   }
+  closeSheet();
   const url = URL.createObjectURL(file);
   const a = document.createElement('a');
   a.href = url;
@@ -689,17 +743,50 @@ const backupSummary = (b) => `
   <p>${b.data.groups.length} กลุ่ม · ${b.data.stocks.length} หุ้น · ${b.data.purchases.length} รายการซื้อ</p>
   ${b.exportedAt ? `<p class="muted small">สำรองเมื่อ ${esc(thDateTime(b.exportedAt))}</p>` : ''}`;
 
+// นำเข้า: เลือกไฟล์ (.txt / .json ชนิดไหนก็ได้) หรือวางรหัสสำรอง
+function openImportSheet() {
+  openSheet(`
+    <h3>นำเข้าข้อมูลสำรอง</h3>
+    <div class="export-opts">
+      <button class="opt" data-act="import-pick">
+        <span class="opt-ic">📄</span>
+        <span><b>เลือกไฟล์สำรอง</b><small>ไฟล์ .txt หรือ .json ที่ได้จากปุ่ม "สำรอง"</small></span>
+      </button>
+    </div>
+    <form data-form="import-code" class="form" novalidate>
+      <label>หรือวางรหัสสำรองที่นี่
+        <textarea name="code" rows="4" placeholder="MYPORT1:..." autocapitalize="none" autocorrect="off" spellcheck="false"></textarea>
+      </label>
+      <p class="err" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-act="sheet-cancel">ยกเลิก</button>
+        <button type="submit" class="btn primary">นำเข้าจากรหัส</button>
+      </div>
+    </form>`);
+}
+
 async function onImportFile(input) {
   const file = input.files && input.files[0];
   input.value = '';
   if (!file) return;
-  let b;
+  if (file.size > 5 * 1024 * 1024) return toast('ไฟล์ใหญ่เกินไป — ไม่ใช่ไฟล์สำรองของแอปนี้', { ms: 5000 });
   try {
-    b = store.parseBackup(JSON.parse(await file.text()));
+    await importBackupText(await file.text());
   } catch (e) {
-    toast('นำเข้าไม่ได้: ' + (e instanceof SyntaxError ? 'ไฟล์ไม่ใช่ไฟล์สำรองของแอปนี้' : e.message), { ms: 5000 });
-    return;
+    toast('นำเข้าไม่ได้: ' + e.message, { ms: 5000 });
   }
+}
+
+const readBackup = async (text) => {
+  try {
+    return store.parseBackup(await store.decodeBackup(text));
+  } catch (e) {
+    throw new Error(e instanceof SyntaxError ? 'ไม่ใช่ข้อมูลสำรองของแอปนี้ หรือรหัสไม่ครบ' : e.message);
+  }
+};
+
+async function importBackupText(text) {
+  const b = await readBackup(text);
   if (!state.user) return loginRestore(b);
 
   // เข้าสู่ระบบอยู่ → นำเข้ามาแทนข้อมูลของผู้ใช้ปัจจุบัน
@@ -730,7 +817,7 @@ function loginRestore(b) {
   const existing = b.username ? auth.findByName(b.username) : null;
   const needNewPassword = !existing && !b.account; // ไฟล์ base data / ไฟล์ที่ไม่มีรหัสผ่าน
   openSheet(`
-    <h3>นำเข้าไฟล์สำรอง</h3>
+    <h3>นำเข้าข้อมูลสำรอง</h3>
     <div class="sheet-body">
       ${backupSummary(b)}
       ${existing ? `<p class="down">มีผู้ใช้ <b>${esc(existing.username)}</b> ในเครื่องนี้แล้ว — ข้อมูลเดิมจะถูกแทนที่ด้วยข้อมูลในไฟล์ (เก็บจุดกู้คืนไว้ให้)</p>` : ''}
@@ -768,7 +855,7 @@ async function submitRestore(f, fd) {
       // (ไม่รับรหัสในไฟล์ เพราะไฟล์อาจถูกแก้ชื่อผู้ใช้เพื่อเข้าบัญชีคนอื่น)
       if (!b.username) throw new Error('มีผู้ใช้ชื่อนี้ในเครื่องแล้ว — ใช้ชื่ออื่น หรือเข้าสู่ระบบเป็นผู้ใช้นั้นแล้วนำเข้าจากหน้าตั้งค่า');
       if (!(await auth.verify(user, pw))) throw new Error('รหัสผ่านไม่ถูกต้อง (ใช้รหัสผ่านของผู้ใช้นี้ในเครื่องนี้)');
-      store.snapshot(user.id, store.load(user.id), 'ก่อนนำเข้าไฟล์สำรอง');
+      store.snapshot(user.id, store.load(user.id), 'ก่อนนำเข้าข้อมูลสำรอง');
     } else if (fromFile) {
       if (!(await auth.verify(b.account, pw))) throw new Error('รหัสผ่านไม่ตรงกับในไฟล์สำรอง');
       user = auth.createFromBackup(name, b.account);
@@ -974,9 +1061,19 @@ document.addEventListener('click', async (e) => {
 
     // settings
     case 'export':
-      await doExport();
+      await openExportSheet();
+      break;
+    case 'export-file':
+      await exportFile();
+      break;
+    case 'export-copy':
+      await exportCopy();
       break;
     case 'import':
+      openImportSheet();
+      break;
+    case 'import-pick':
+      closeSheet();
       $('#import-file').click();
       break;
     case 'install':
@@ -1061,6 +1158,11 @@ document.addEventListener('click', async (e) => {
 // ช่องกรอกเงินรอบนี้ — อัปเดตเฉพาะปุ่มบันทึกของกลุ่ม ไม่ render ใหม่ทั้งหน้า (กันคีย์บอร์ดหุบ)
 document.addEventListener('input', (e) => {
   const inp = e.target;
+  if (inp.matches('form[data-form="import-code"] textarea')) {
+    const err = inp.form.querySelector('.err');
+    if (err) err.hidden = true;
+    return;
+  }
   if (!inp.matches('input.amt')) return;
   const s = stockById(inp.dataset.sid);
   if (!s) return;
@@ -1115,6 +1217,24 @@ document.addEventListener('submit', async (e) => {
   }
 
   switch (f.dataset.form) {
+    case 'import-code': {
+      const err = f.querySelector('.err');
+      const code = String(fd.get('code') || '').trim();
+      if (!code) {
+        err.textContent = 'วางรหัสสำรองก่อน';
+        err.hidden = false;
+        return;
+      }
+      try {
+        await readBackup(code); // ตรวจก่อนปิดหน้าต่าง
+        closeSheet();
+        await importBackupText(code);
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.hidden = false;
+      }
+      break;
+    }
     case 'restore':
       await submitRestore(f, fd);
       break;

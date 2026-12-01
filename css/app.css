@@ -299,3 +299,20 @@ input[readonly] { opacity: .7; }
 .cg-val b.down { color: var(--down); }
 .cg-val small { color: var(--muted); font-size: 11.5px; }
 @media (max-width: 360px) { .cg-row { grid-template-columns: minmax(0, 1fr) 80px 76px; } }
+
+/* ---------- export / import sheet ---------- */
+.export-opts { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 14px; }
+.opt { display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.opt:active { transform: scale(.99); border-color: var(--accent); }
+.opt-ic { font-size: 26px; flex: none; }
+.opt b { display: block; font-size: 15.5px; }
+.opt small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.form textarea, .code-peek textarea {
+  width: 100%; min-height: 96px; padding: 10px 12px; border-radius: 12px; resize: vertical;
+  background: #0b0b0c; border: 1px solid #3a3a40; color: var(--text);
+  font: 13px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; word-break: break-all;
+}
+.form textarea:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.code-peek { margin: 0 0 10px; }
+.code-peek summary { cursor: pointer; color: var(--accent); font-size: 13.5px; padding: 6px 0; }
+.form textarea { font-size: 16px; } /* >=16px กัน iOS ซูม */

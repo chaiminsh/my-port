@@ -144,6 +144,53 @@ export function buildExport(user, data) {
   };
 }
 
+/* ---------- รหัสสำรอง (ข้อความสั้น คัดลอก/วางได้ ใส่ในไฟล์ .txt ได้) ----------
+   MYPORT1:<base64 ของ JSON ที่บีบอัด gzip>  ·  MYPORT0:<base64 ของ JSON> (เครื่องที่ไม่รองรับการบีบอัด) */
+const b64encode = (bytes) => {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const b64decode = (str) => Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+const streamBytes = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+
+export async function encodeBackup(obj) {
+  const raw = new TextEncoder().encode(JSON.stringify(obj));
+  if (typeof CompressionStream !== 'undefined') {
+    try {
+      return 'MYPORT1:' + b64encode(await streamBytes(raw, new CompressionStream('gzip')));
+    } catch { /* ใช้แบบไม่บีบอัด */ }
+  }
+  return 'MYPORT0:' + b64encode(raw);
+}
+
+// รับข้อความอะไรก็ได้ที่มีรหัสสำรองอยู่ข้างใน (มีข้อความอื่นปน/ขึ้นบรรทัดใหม่ก็ได้) หรือ JSON แบบเดิม
+export async function decodeBackup(text) {
+  const t = String(text || '');
+  const m = t.replace(/\s+/g, '').match(/MYPORT([01]):([A-Za-z0-9+/=]+)/);
+  if (m) {
+    let bytes;
+    try {
+      bytes = b64decode(m[2]);
+    } catch {
+      throw new Error('รหัสสำรองไม่ครบหรือถูกแก้ไข');
+    }
+    if (m[1] === '1') {
+      if (typeof DecompressionStream === 'undefined') throw new Error('เครื่องนี้ไม่รองรับรหัสแบบบีบอัด — อัปเดตเบราว์เซอร์ก่อน');
+      try {
+        bytes = await streamBytes(bytes, new DecompressionStream('gzip'));
+      } catch {
+        throw new Error('รหัสสำรองไม่ครบหรือถูกแก้ไข');
+      }
+    }
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+  const i = t.indexOf('{');
+  const j = t.lastIndexOf('}');
+  if (i >= 0 && j > i) return JSON.parse(t.slice(i, j + 1));
+  throw new Error('ไม่พบข้อมูลสำรองในข้อความนี้');
+}
+
 /* ---------- จุดกู้คืนอัตโนมัติ (เก็บในเครื่อง ก่อนการลบ/นำเข้า) ---------- */
 const SNAP_PREFIX = 'myport:snap:';
 const SNAP_MAX = 10;
