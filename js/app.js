@@ -1,0 +1,1166 @@
+// app.js — หน้าจอและการทำงานของ My-Port
+import * as store from './store.js';
+import * as auth from './auth.js';
+
+const APP_VERSION = '1.0.0';
+const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
+
+const state = {
+  user: null,
+  data: null,
+  tab: 'port',
+  filter: 'all',
+  loginMode: 'login',
+  persisted: false,
+  installPrompt: null,
+};
+
+/* ---------- helpers ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const fmt = (n) => round2(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtShort = (n) => {
+  n = round2(n);
+  return Number.isInteger(n) ? n.toLocaleString('th-TH') : fmt(n);
+};
+const parseNum = (v) => {
+  const n = parseFloat(String(v ?? '').replace(/[,\s]/g, ''));
+  return Number.isFinite(n) && n > 0 ? round2(n) : 0;
+};
+const monthKey = (d) => {
+  d = new Date(d);
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+};
+const thMonth = (d) => new Date(d).toLocaleDateString('th-TH', { month: 'short', year: '2-digit' });
+const thMonthLong = (d) => new Date(d).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' });
+const thDate = (d) => new Date(d).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
+const thDateTime = (d) => new Date(d).toLocaleString('th-TH', { day: 'numeric', month: 'short', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+const todayInput = () => {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+};
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isMobile = () => isIOS() || /Android/.test(navigator.userAgent);
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+/* ---------- data access ---------- */
+const D = () => state.data;
+const groupsSorted = () => [...D().groups].sort((a, b) => a.order - b.order);
+const groupById = (id) => D().groups.find((g) => g.id === id);
+const stockById = (id) => D().stocks.find((s) => s.id === id);
+const stocksOf = (gid) => D().stocks.filter((s) => s.groupId === gid).sort((a, b) => a.order - b.order);
+const purchasesOf = (sid) => D().purchases.filter((p) => p.stockId === sid);
+const stockTotal = (s) => round2((s.opening || 0) + purchasesOf(s.id).reduce((a, p) => a + p.amount, 0));
+const groupTotal = (gid) => round2(stocksOf(gid).reduce((a, s) => a + stockTotal(s), 0));
+const boughtThisMonth = (s) => {
+  const mk = monthKey(new Date());
+  return D().purchases.some((p) => p.stockId === s.id && monthKey(p.date) === mk);
+};
+// เงินที่จะซื้อรอบนี้: ค่าที่ผู้ใช้พิมพ์ไว้ในเดือนนี้ / ถ้ายังไม่พิมพ์ = ราคาต่อรอบ (ถ้าเดือนนี้ซื้อแล้ว = 0)
+// ค่าที่พิมพ์ไว้เดือนก่อนจะไม่ถูกใช้ — ขึ้นเดือนใหม่กลับไปใช้ราคาต่อรอบเสมอ
+const draftOf = (s) => {
+  const d = D().drafts[s.id];
+  if (d && d.mk === monthKey(new Date())) return d.v;
+  return boughtThisMonth(s) ? 0 : s.perRound || 0;
+};
+const setDraft = (sid, v) => {
+  D().drafts[sid] = { v: round2(v), mk: monthKey(new Date()) };
+};
+const draftSum = (gid) => {
+  let sum = 0;
+  let count = 0;
+  for (const s of stocksOf(gid)) {
+    const a = round2(draftOf(s));
+    if (a > 0) {
+      sum += a;
+      count++;
+    }
+  }
+  return { sum: round2(sum), count };
+};
+const nextOrder = (list) => (list.length ? Math.max(...list.map((x) => x.order)) + 1 : 0);
+
+let saveTimer = null;
+function commit() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  try {
+    store.save(state.user.id, state.data);
+  } catch (e) {
+    toast('บันทึกข้อมูลไม่สำเร็จ: ' + e.message, { ms: 6000 });
+  }
+}
+function commitSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(commit, 400);
+}
+
+/* ---------- icons ---------- */
+const ICON = {
+  port: '<svg viewBox="0 0 24 24"><path d="M12 3v9h9A9 9 0 1 1 12 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15V3.5Z" fill="currentColor"/></svg>',
+  history: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+  settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
+};
+
+/* ---------- render: login ---------- */
+function renderLogin(msg = '', username = '') {
+  const signup = state.loginMode === 'signup';
+  const users = auth.listUsers();
+  $('#app').innerHTML = `
+  <div class="login">
+    <div class="logo">
+      <img src="icons/icon-192.png" alt="">
+      <h1>My-Port</h1>
+      <p>บันทึกการซื้อหุ้นรายรอบ</p>
+    </div>
+    <form id="login-form" class="card form" novalidate>
+      <h2>${signup ? 'สร้างผู้ใช้ใหม่' : 'เข้าสู่ระบบ'}</h2>
+      <label>ชื่อผู้ใช้ (username)
+        <input name="username" value="${esc(username)}" autocapitalize="none" autocorrect="off" autocomplete="username" spellcheck="false" required>
+      </label>
+      <label>รหัสผ่าน
+        <input name="password" type="password" autocomplete="${signup ? 'new-password' : 'current-password'}" required>
+      </label>
+      ${signup ? `<label>ยืนยันรหัสผ่าน<input name="password2" type="password" autocomplete="new-password" required></label>` : ''}
+      ${msg ? `<p class="err">${esc(msg)}</p>` : ''}
+      <button class="btn primary wide" type="submit">${signup ? 'สร้างผู้ใช้และเข้าสู่ระบบ' : 'เข้าสู่ระบบ'}</button>
+      <button type="button" class="btn link wide" data-act="login-mode">${signup ? 'มีผู้ใช้แล้ว? เข้าสู่ระบบ' : 'ยังไม่มีผู้ใช้? สร้างผู้ใช้ใหม่'}</button>
+    </form>
+    <div class="card restore-card">
+      <b>มีไฟล์สำรองอยู่แล้ว?</b>
+      <p class="muted small">ใช้กู้คืนหรือย้ายมาเครื่องใหม่ — นำเข้าแล้วได้ทั้งผู้ใช้และข้อมูลล่าสุด</p>
+      <button type="button" class="btn ghost wide" data-act="import">⤒ นำเข้าไฟล์สำรอง</button>
+    </div>
+    ${!signup && users.length ? `
+    <div class="known">
+      <span>ผู้ใช้ในเครื่องนี้</span>
+      <div>${users.map((u) => `<button class="chip" data-act="pick-user" data-name="${esc(u.username)}">${esc(u.username)}</button>`).join('')}</div>
+    </div>` : ''}
+    <p class="hint">ข้อมูลทั้งหมดเก็บไว้ในเครื่องนี้เท่านั้น ไม่มีการส่งออกไปที่ใด</p>
+  </div>`;
+  const focusEl = username ? $('#login-form [name=password]') : $('#login-form [name=username]');
+  if (focusEl && !isMobile()) focusEl.focus();
+}
+
+/* ---------- render: main ---------- */
+function render() {
+  if (!state.user) return renderLogin();
+  if (state.filter !== 'all' && !groupById(state.filter)) state.filter = 'all';
+  const body = state.tab === 'history' ? renderHistory() : state.tab === 'settings' ? renderSettings() : renderPort();
+  $('#app').innerHTML = `
+  <div class="shell">
+    <header class="top">
+      <div class="brand"><img src="icons/icon-192.png" alt=""><span>My-Port</span></div>
+      <div class="top-actions">
+        <button class="backup-btn" data-act="export" aria-label="ส่งออกไฟล์สำรอง">⤓ สำรอง</button>
+        <button class="user-chip" data-act="user-menu">${esc(state.user.username)} <span aria-hidden="true">▾</span></button>
+      </div>
+    </header>
+    <main class="main">${body}</main>
+    <nav class="tabbar">
+      ${[['port', 'พอร์ต'], ['history', 'ประวัติ'], ['settings', 'ตั้งค่า']]
+        .map(([k, label]) => `<button class="${state.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${ICON[k]}<span>${label}</span></button>`)
+        .join('')}
+    </nav>
+  </div>`;
+}
+
+function renderPort() {
+  const groups = groupsSorted();
+  if (!groups.length) {
+    return `
+    <div class="card empty">
+      <div class="empty-ic">📈</div>
+      <h3>ยังไม่มีข้อมูล</h3>
+      <p>เริ่มจากสร้างกลุ่มแรก หรือนำเข้าไฟล์ข้อมูลที่มีอยู่แล้ว</p>
+      <button class="btn primary wide" data-act="group-add">＋ สร้างกลุ่มแรก</button>
+      <button class="btn ghost wide" data-act="import">นำเข้าไฟล์ข้อมูล (.json)</button>
+    </div>`;
+  }
+  const total = groups.reduce((a, g) => a + groupTotal(g.id), 0);
+  const shown = state.filter === 'all' ? groups : groups.filter((g) => g.id === state.filter);
+  return `
+  <div class="summary">
+    <div class="lbl">ทุนสะสมทั้งพอร์ต · รอบ ${esc(thMonth(new Date()))}</div>
+    <div class="big">${fmt(total)} <span>บาท</span></div>
+  </div>
+  ${backupReminder()}
+  <div class="chips">
+    <button class="chip ${state.filter === 'all' ? 'on' : ''}" data-act="filter" data-id="all">ทั้งหมด</button>
+    ${groups.map((g) => `<button class="chip ${state.filter === g.id ? 'on' : ''}" style="--gc:${esc(g.color)}" data-act="filter" data-id="${g.id}">${esc(g.name)}</button>`).join('')}
+  </div>
+  ${shown.map(renderGroup).join('')}
+  <button class="btn ghost wide" data-act="group-add">＋ เพิ่มกลุ่มใหม่</button>`;
+}
+
+function backupReminder() {
+  const d = D();
+  if (!d.stocks.length) return '';
+  const last = d.lastExport ? new Date(d.lastExport) : null;
+  const days = last ? (Date.now() - last.getTime()) / 86400000 : Infinity;
+  if (days < 30) return '';
+  return `
+  <div class="banner">
+    <span>${last ? `ไม่ได้สำรองข้อมูลมา ${Math.floor(days)} วัน` : 'ยังไม่เคยสำรองข้อมูล'} — ถ้าลบแอปหรือเปลี่ยนเครื่อง ข้อมูลจะหาย</span>
+    <button class="btn small" data-act="export">สำรองเลย</button>
+  </div>`;
+}
+
+const saveLabel = (sum, count) => (count ? `บันทึกการซื้อรอบนี้ · ${fmtShort(sum)} บาท (${count} ตัว)` : 'บันทึกการซื้อรอบนี้');
+
+function renderGroup(g) {
+  const stocks = stocksOf(g.id);
+  const tot = groupTotal(g.id);
+  const bought = stocks.filter(boughtThisMonth).length;
+  const pct = g.target > 0 ? (tot / g.target) * 100 : 0;
+  const { sum, count } = draftSum(g.id);
+  return `
+  <section class="gcard" style="--gc:${esc(g.color)}">
+    <div class="ghead">
+      <button class="gname" data-act="group-menu" data-id="${g.id}"><i class="dot"></i>${esc(g.name)}</button>
+      <button class="icon-btn" data-act="group-menu" data-id="${g.id}" aria-label="เมนูกลุ่ม">⋯</button>
+    </div>
+    <div class="gsum">
+      ${g.target > 0 ? `<b>${fmt(tot)}</b> / ${fmtShort(g.target)} บาท · ${pct.toFixed(1)}%` : `<b>${fmt(tot)}</b> บาท`}
+      <span class="sep">·</span> ซื้อแล้วเดือนนี้ ${bought}/${stocks.length}
+    </div>
+    ${g.target > 0 ? `<div class="bar"><i style="width:${Math.min(100, pct).toFixed(2)}%"></i></div>` : ''}
+    ${stocks.length ? `
+      <div class="srow shead"><span>หุ้น</span><span>รอบนี้ (บาท)</span><span>ยอดรวม</span><span>เดือนนี้</span></div>
+      ${stocks.map(renderStockRow).join('')}
+      <button class="btn primary wide save-btn" data-act="save-round" data-id="${g.id}" ${count ? '' : 'disabled'}>${saveLabel(sum, count)}</button>
+    ` : '<p class="muted small center">ยังไม่มีหุ้นในกลุ่มนี้</p>'}
+    <button class="btn link wide" data-act="stock-add" data-id="${g.id}">＋ เพิ่มหุ้นในกลุ่มนี้</button>
+  </section>`;
+}
+
+function renderStockRow(s) {
+  const b = boughtThisMonth(s);
+  const d = draftOf(s);
+  return `
+  <div class="srow">
+    <button class="sname" data-act="stock-open" data-id="${s.id}">
+      <b>${esc(s.symbol)}</b>
+      <small>${esc(s.description || (s.perRound ? `ต่อรอบ ${fmtShort(s.perRound)} บาท` : 'แตะเพื่อแก้ไข'))}</small>
+    </button>
+    <input class="amt" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่จะซื้อ ${esc(s.symbol)} รอบนี้">
+    <div class="tot">${fmt(stockTotal(s))}</div>
+    <span class="cb ${b ? 'on' : ''}" title="${b ? 'ซื้อแล้วเดือนนี้' : 'ยังไม่ได้ซื้อเดือนนี้'}" aria-label="${b ? 'ซื้อแล้วเดือนนี้' : 'ยังไม่ได้ซื้อเดือนนี้'}">${b ? '✓' : ''}</span>
+  </div>`;
+}
+
+function renderHistory() {
+  const ps = [...D().purchases].sort((a, b) => b.date.localeCompare(a.date));
+  if (!ps.length) {
+    return `<div class="card empty"><div class="empty-ic">🧾</div><h3>ยังไม่มีประวัติการซื้อ</h3><p>กด "บันทึกการซื้อรอบนี้" ในหน้าพอร์ต แล้วรายการจะมาอยู่ที่นี่</p></div>`;
+  }
+  const months = new Map();
+  for (const p of ps) {
+    const k = monthKey(p.date);
+    if (!months.has(k)) months.set(k, []);
+    months.get(k).push(p);
+  }
+  let html = '';
+  for (const [, list] of months) {
+    const sum = round2(list.reduce((a, p) => a + p.amount, 0));
+    html += `
+    <section class="card hist-month">
+      <div class="hm-head"><b>${esc(thMonthLong(list[0].date))}</b><span>${fmt(sum)} บาท · ${list.length} รายการ</span></div>
+      <ul class="hist">
+        ${list.map((p) => {
+          const s = stockById(p.stockId);
+          const g = s ? groupById(s.groupId) : null;
+          return `
+          <li>
+            <span class="h-date">${esc(thDate(p.date))}</span>
+            <span class="h-sym" style="--gc:${esc(g ? g.color : '#9a9aa3')}"><i class="dot"></i><b>${esc(s ? s.symbol : '?')}</b><small>${esc(g ? g.name : '')}</small></span>
+            <span class="h-amt">${fmt(p.amount)}</span>
+            <button class="icon-btn" data-act="purchase-del" data-id="${p.id}" aria-label="ลบรายการ">✕</button>
+          </li>`;
+        }).join('')}
+      </ul>
+    </section>`;
+  }
+  return html;
+}
+
+function installInfo() {
+  if (isStandalone()) return '<p class="ok">✓ ติดตั้งแล้ว — เปิดจากไอคอนบนหน้าจอได้เลย</p>';
+  if (state.installPrompt) return '<p class="muted">ติดตั้งเป็นแอปบนเครื่อง เปิดได้แม้ไม่มีเน็ต</p><button class="btn primary" data-act="install">ติดตั้งแอป</button>';
+  if (isIOS()) return '<ol class="steps"><li>เปิดหน้านี้ด้วย <b>Safari</b></li><li>แตะปุ่มแชร์ <b>□↑</b> ด้านล่าง</li><li>เลือก <b>เพิ่มไปยังหน้าจอโฮม</b> แล้วกด <b>เพิ่ม</b></li></ol><p class="banner small">iPhone แยกข้อมูลของ Safari กับแอปที่ติดตั้งออกจากกัน — ถ้ากรอกข้อมูลใน Safari ไว้แล้ว ให้กด <b>⤓ สำรอง</b> ก่อน แล้วไป <b>นำเข้าไฟล์สำรอง</b> ในแอปที่ติดตั้ง</p>';
+  return '<ol class="steps"><li>เปิดหน้านี้ด้วย <b>Chrome</b></li><li>แตะเมนู <b>⋮</b> มุมขวาบน</li><li>เลือก <b>ติดตั้งแอป</b> หรือ <b>เพิ่มลงในหน้าจอหลัก</b></li></ol>';
+}
+
+function renderSettings() {
+  const u = state.user;
+  const logs = auth.logsOf(u.username).slice(0, 15);
+  const kindText = { login: 'เข้าสู่ระบบ', signup: 'สร้างผู้ใช้', logout: 'ออกจากระบบ', password: 'เปลี่ยนรหัสผ่าน', restore: 'นำเข้าไฟล์สำรอง' };
+  const snaps = store.listSnapshots(u.id);
+  return `
+  <section class="card">
+    <h3>ผู้ใช้</h3>
+    <p><b>${esc(u.username)}</b> <span class="muted">· สร้างเมื่อ ${esc(thDate(u.createdAt))}</span></p>
+    <div class="btns">
+      <button class="btn ghost" data-act="pw-change">เปลี่ยนรหัสผ่าน</button>
+      <button class="btn ghost" data-act="logout">ออกจากระบบ</button>
+    </div>
+  </section>
+  <section class="card">
+    <h3>ติดตั้งแอปลงเครื่อง</h3>
+    ${installInfo()}
+  </section>
+  <section class="card">
+    <h3>สำรองข้อมูล (ไฟล์)</h3>
+    <p class="muted">สำรองล่าสุด: ${D().lastExport ? esc(thDateTime(D().lastExport)) : 'ยังไม่เคย'}</p>
+    <div class="btns">
+      <button class="btn primary" data-act="export">⤓ ส่งออกไฟล์สำรอง</button>
+      <button class="btn ghost" data-act="import">⤒ นำเข้าจากไฟล์</button>
+    </div>
+    <ul class="muted small tips">
+      <li>ไฟล์สำรองมีทั้งผู้ใช้ (username + รหัสผ่านแบบเข้ารหัส) และข้อมูลทั้งหมด</li>
+      <li>ย้ายเครื่อง: เปิดแอปที่เครื่องใหม่ → หน้าเข้าสู่ระบบ → "นำเข้าไฟล์สำรอง" → ใส่รหัสผ่านเดิม</li>
+      <li>นำเข้าจากหน้านี้จะ<b>แทนที่</b>ข้อมูลของผู้ใช้นี้ (มีจุดกู้คืนเก็บไว้ให้)</li>
+      <li>เก็บไฟล์ไว้ที่ปลอดภัย เช่น Google Drive / iCloud / LINE Keep และสำรองเดือนละครั้ง</li>
+    </ul>
+    <p class="muted small">${state.persisted ? '✓ เบราว์เซอร์อนุญาตให้เก็บข้อมูลถาวร' : 'เบราว์เซอร์ยังไม่ยืนยันการเก็บข้อมูลถาวร — ติดตั้งแอปลงหน้าจอเพื่อลดโอกาสข้อมูลหาย'}</p>
+  </section>
+  <section class="card">
+    <h3>จุดกู้คืนอัตโนมัติ (ในเครื่อง)</h3>
+    <p class="muted small">ระบบเก็บข้อมูลไว้ให้อัตโนมัติก่อนลบกลุ่ม/หุ้น ล้างข้อมูล หรือนำเข้าไฟล์ (สูงสุด 10 จุด) — ถ้าลบแอปทิ้ง จุดกู้คืนจะหายไปด้วย</p>
+    ${snaps.length ? `<ul class="log snaps">${snaps.map((s) => `<li><span>${esc(thDateTime(s.at))}</span><span>${esc(s.reason)}<small class="muted"> · ${(s.data.stocks || []).length} หุ้น</small></span><button class="btn ghost small" data-act="snap-restore" data-id="${esc(s.id)}">กู้คืน</button></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มี</p>'}
+  </section>
+  <section class="card">
+    <h3>ประวัติการเข้าระบบ</h3>
+    ${logs.length ? `<ul class="log">${logs.map((l) => `<li><span>${esc(thDateTime(l.at))}</span><span>${esc(kindText[l.kind] || l.kind)}${l.ok ? '' : ' <b class="down">ไม่สำเร็จ</b>'}</span><span class="muted">${esc(l.device || '')}</span></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มี</p>'}
+  </section>
+  <section class="card danger-zone">
+    <h3>ลบข้อมูล</h3>
+    <div class="btns">
+      <button class="btn danger-ghost" data-act="wipe">ล้างข้อมูลพอร์ตทั้งหมด</button>
+      <button class="btn danger-ghost" data-act="user-del">ลบผู้ใช้นี้ออกจากเครื่อง</button>
+    </div>
+  </section>
+  <p class="muted small center">My-Port v${APP_VERSION} · ข้อมูลเก็บในเครื่องนี้เท่านั้น</p>`;
+}
+
+/* ---------- sheet / dialog / toast ---------- */
+let sheetResolve = null;
+
+function openSheet(html) {
+  closeSheet();
+  const root = $('#sheet-root');
+  root.innerHTML = `<div class="backdrop" data-act="sheet-close"></div><div class="sheet" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
+  root.classList.add('open');
+  document.body.classList.add('noscroll');
+  return $('.sheet', root);
+}
+
+function closeSheet() {
+  const root = $('#sheet-root');
+  root.classList.remove('open');
+  root.innerHTML = '';
+  document.body.classList.remove('noscroll');
+  if (sheetResolve) {
+    const r = sheetResolve;
+    sheetResolve = null;
+    r(false);
+  }
+}
+
+function confirmSheet({ title, body = '', okText = 'ตกลง', danger = false, requireText = null }) {
+  return new Promise((resolve) => {
+    openSheet(`
+      <h3>${title}</h3>
+      <div class="sheet-body">${body}</div>
+      ${requireText ? `<label class="form">พิมพ์ <b>${esc(requireText)}</b> เพื่อยืนยัน<input id="confirm-text" autocapitalize="none" autocomplete="off"></label>` : ''}
+      <div class="sheet-actions">
+        <button class="btn ghost" data-act="sheet-cancel">ยกเลิก</button>
+        <button class="btn ${danger ? 'danger' : 'primary'}" data-act="sheet-ok" data-require="${esc(requireText || '')}">${okText}</button>
+      </div>`);
+    sheetResolve = resolve;
+  });
+}
+
+function toast(msg, { action = null, onAction = null, ms = 3000 } = {}) {
+  const root = $('#toast-root');
+  root.innerHTML = '';
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
+  root.appendChild(el);
+  const t = setTimeout(() => el.remove(), ms);
+  if (action) {
+    el.querySelector('button').onclick = () => {
+      clearTimeout(t);
+      el.remove();
+      onAction && onAction();
+    };
+  }
+}
+
+/* ---------- groups ---------- */
+function groupForm(g) {
+  const isNew = !g;
+  const v = g || { name: '', color: COLORS[D().groups.length % COLORS.length], target: 0 };
+  const color = COLORS.includes(v.color) ? v.color : COLORS[0];
+  openSheet(`
+    <h3>${isNew ? 'เพิ่มกลุ่มใหม่' : 'แก้ไขกลุ่ม'}</h3>
+    <form data-form="group" data-id="${isNew ? '' : v.id}" class="form" novalidate>
+      <label>ชื่อกลุ่ม<input name="name" value="${esc(v.name)}" maxlength="40" required placeholder="เช่น หุ้นร้อยเด้ง ซื้อรถยนต์"></label>
+      <label>เป้าหมาย (บาท) <small>ใส่ 0 ถ้าไม่ตั้ง</small><input name="target" inputmode="decimal" value="${v.target || ''}" placeholder="0"></label>
+      <div class="lbl">สีของกลุ่ม</div>
+      <div class="swatches">${COLORS.map((c) => `<label class="sw"><input type="radio" name="color" value="${c}" ${c === color ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-act="sheet-cancel">ยกเลิก</button>
+        <button type="submit" class="btn primary">บันทึก</button>
+      </div>
+    </form>`);
+}
+
+function groupMenu(g) {
+  openSheet(`
+    <h3 style="--gc:${esc(g.color)}"><i class="dot"></i> ${esc(g.name)}</h3>
+    <div class="menu">
+      <button data-act="group-edit" data-id="${g.id}">✎ แก้ไขชื่อ / เป้าหมาย / สี</button>
+      <button data-act="stock-add" data-id="${g.id}">＋ เพิ่มหุ้นในกลุ่มนี้</button>
+      <button data-act="group-move" data-id="${g.id}" data-dir="-1">↑ เลื่อนกลุ่มขึ้น</button>
+      <button data-act="group-move" data-id="${g.id}" data-dir="1">↓ เลื่อนกลุ่มลง</button>
+      <button class="danger" data-act="group-del" data-id="${g.id}">🗑 ลบกลุ่ม</button>
+    </div>`);
+}
+
+function moveItem(list, id, dir) {
+  const i = list.findIndex((x) => x.id === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= list.length) return false;
+  [list[i], list[j]] = [list[j], list[i]];
+  list.forEach((x, k) => (x.order = k));
+  return true;
+}
+
+async function deleteGroup(g) {
+  const stocks = stocksOf(g.id);
+  const ok = await confirmSheet({
+    title: `ลบกลุ่ม "${esc(g.name)}"?`,
+    body: `<p>หุ้น ${stocks.length} ตัวในกลุ่มนี้และประวัติการซื้อทั้งหมดจะถูกลบด้วย และกู้คืนไม่ได้</p>`,
+    okText: 'ลบกลุ่ม',
+    danger: true,
+  });
+  if (!ok) return;
+  store.snapshot(state.user.id, D(), `ก่อนลบกลุ่ม ${g.name}`);
+  const sids = new Set(stocks.map((s) => s.id));
+  D().groups = D().groups.filter((x) => x.id !== g.id);
+  D().stocks = D().stocks.filter((s) => !sids.has(s.id));
+  D().purchases = D().purchases.filter((p) => !sids.has(p.stockId));
+  sids.forEach((id) => delete D().drafts[id]);
+  commit();
+  render();
+  toast('ลบกลุ่มแล้ว');
+}
+
+/* ---------- stocks ---------- */
+function stockSheet(s, gid) {
+  const isNew = !s;
+  const v = s || { symbol: '', description: '', perRound: 0, opening: 0, groupId: gid };
+  const groups = groupsSorted();
+  let extra = '';
+  if (!isNew) {
+    const list = purchasesOf(s.id).sort((a, b) => b.date.localeCompare(a.date));
+    const bought = round2(list.reduce((a, p) => a + p.amount, 0));
+    extra = `
+      <div class="sub-sec">
+        <h4>ประวัติการซื้อ <span class="muted">· ซื้อในแอป ${fmt(bought)} + ยอดยกมา ${fmt(s.opening)} = <b>${fmt(stockTotal(s))}</b> บาท</span></h4>
+        ${list.length ? `<ul class="hist compact">${list.map((p) => `<li><span class="h-date">${esc(thDate(p.date))}</span><span class="h-amt">${fmt(p.amount)}</span><button class="icon-btn" data-act="purchase-del" data-id="${p.id}" data-reopen="${s.id}" aria-label="ลบรายการ">✕</button></li>`).join('')}</ul>` : '<p class="muted small">ยังไม่มีรายการ</p>'}
+        <form data-form="purchase-add" data-sid="${s.id}" class="inline-add" novalidate>
+          <input type="date" name="date" value="${todayInput()}" required aria-label="วันที่ซื้อ">
+          <input name="amount" inputmode="decimal" placeholder="จำนวนเงิน" aria-label="จำนวนเงิน">
+          <button type="submit" class="btn small">เพิ่มรายการ</button>
+        </form>
+      </div>
+      <div class="sub-sec btns">
+        <button class="btn ghost small" data-act="stock-move" data-id="${s.id}" data-dir="-1">↑ เลื่อนขึ้น</button>
+        <button class="btn ghost small" data-act="stock-move" data-id="${s.id}" data-dir="1">↓ เลื่อนลง</button>
+        <button class="btn danger-ghost small" data-act="stock-del" data-id="${s.id}">🗑 ลบหุ้นนี้</button>
+      </div>`;
+  }
+  openSheet(`
+    <h3>${isNew ? 'เพิ่มหุ้น' : esc(s.symbol)}</h3>
+    <form data-form="stock" data-id="${isNew ? '' : s.id}" class="form" novalidate>
+      <label>ชื่อหุ้น (ตัวย่อ)<input name="symbol" value="${esc(v.symbol)}" maxlength="12" autocapitalize="characters" autocorrect="off" spellcheck="false" required placeholder="เช่น TSLA"></label>
+      <label>รายละเอียด<input name="description" value="${esc(v.description)}" maxlength="80" placeholder="เช่น รถยนต์ไฟฟ้า"></label>
+      <div class="row2">
+        <label>ราคาที่จะซื้อต่อรอบ (บาท)<input name="perRound" inputmode="decimal" value="${v.perRound || ''}" placeholder="0"></label>
+        <label>ยอดยกมา (บาท)<input name="opening" inputmode="decimal" value="${v.opening || ''}" placeholder="0"></label>
+      </div>
+      <p class="muted small">ยอดยกมา = เงินที่ซื้อสะสมไว้แล้วก่อนเริ่มใช้แอป</p>
+      <label>กลุ่ม
+        <select name="groupId">${groups.map((g) => `<option value="${g.id}" ${g.id === v.groupId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+      </label>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-act="sheet-cancel">ปิด</button>
+        <button type="submit" class="btn primary">บันทึก</button>
+      </div>
+    </form>
+    ${extra}`);
+}
+
+async function deleteStock(s) {
+  const n = purchasesOf(s.id).length;
+  const ok = await confirmSheet({
+    title: `ลบหุ้น ${esc(s.symbol)}?`,
+    body: `<p>ประวัติการซื้อ ${n} รายการของหุ้นนี้จะถูกลบด้วย และกู้คืนไม่ได้</p>`,
+    okText: 'ลบหุ้น',
+    danger: true,
+  });
+  if (!ok) return;
+  store.snapshot(state.user.id, D(), `ก่อนลบหุ้น ${s.symbol}`);
+  D().stocks = D().stocks.filter((x) => x.id !== s.id);
+  D().purchases = D().purchases.filter((p) => p.stockId !== s.id);
+  delete D().drafts[s.id];
+  commit();
+  render();
+  toast(`ลบ ${s.symbol} แล้ว`);
+}
+
+/* ---------- save round ---------- */
+async function saveRound(gid) {
+  const g = groupById(gid);
+  const items = stocksOf(gid)
+    .map((s) => ({ s, amt: round2(draftOf(s)) }))
+    .filter((x) => x.amt > 0);
+  if (!items.length) return;
+  const sum = round2(items.reduce((a, x) => a + x.amt, 0));
+  const ok = await confirmSheet({
+    title: 'ยืนยันบันทึกการซื้อรอบนี้',
+    body: `
+      <p class="muted">${esc(g.name)} · ${esc(thDate(new Date()))}</p>
+      <ul class="confirm-list">${items.map((x) => `<li><b>${esc(x.s.symbol)}</b><span>${fmt(x.amt)} บาท</span></li>`).join('')}</ul>
+      <div class="confirm-total"><span>รวม ${items.length} ตัว</span><b>${fmt(sum)} บาท</b></div>`,
+    okText: 'บันทึก',
+  });
+  if (!ok) return;
+  const roundId = store.uid('r');
+  const now = new Date().toISOString();
+  const prevDrafts = {};
+  for (const { s, amt } of items) {
+    D().purchases.push({ id: store.uid('p'), stockId: s.id, roundId, date: now, amount: amt });
+    prevDrafts[s.id] = D().drafts[s.id];
+    delete D().drafts[s.id];
+  }
+  commit();
+  render();
+  const savedBy = state.user.id;
+  toast(`บันทึกแล้ว ${fmtShort(sum)} บาท`, {
+    action: 'ยกเลิก',
+    ms: 10000,
+    onAction: () => {
+      if (!state.user || state.user.id !== savedBy) return; // ออกจากระบบ/สลับผู้ใช้ไปแล้ว
+      D().purchases = D().purchases.filter((p) => p.roundId !== roundId);
+      for (const [k, v] of Object.entries(prevDrafts)) {
+        if (v === undefined) delete D().drafts[k];
+        else D().drafts[k] = v;
+      }
+      commit();
+      render();
+      toast('ยกเลิกการบันทึกรอบนี้แล้ว');
+    },
+  });
+}
+
+/* ---------- backup ---------- */
+function markExported() {
+  D().lastExport = new Date().toISOString();
+  commit();
+  render();
+}
+
+async function doExport() {
+  if (saveTimer) commit();
+  const user = auth.listUsers().find((x) => x.id === state.user.id) || state.user; // ใช้รหัสผ่านล่าสุดเสมอ
+  const payload = store.buildExport(user, D());
+  const json = JSON.stringify(payload, null, 2);
+  const fname = `myport-${state.user.username}-${todayInput()}.json`;
+  const file = new File([json], fname, { type: 'application/json' });
+  if (isMobile() && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: 'My-Port backup' });
+      markExported();
+      toast('ส่งไฟล์สำรองแล้ว');
+      return;
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      // แชร์ไม่ได้ → ดาวน์โหลดแทน
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fname;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  markExported();
+  toast('ดาวน์โหลดไฟล์สำรองแล้ว');
+}
+
+const backupSummary = (b) => `
+  <p>${b.data.groups.length} กลุ่ม · ${b.data.stocks.length} หุ้น · ${b.data.purchases.length} รายการซื้อ</p>
+  ${b.exportedAt ? `<p class="muted small">สำรองเมื่อ ${esc(thDateTime(b.exportedAt))}</p>` : ''}`;
+
+async function onImportFile(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  let b;
+  try {
+    b = store.parseBackup(JSON.parse(await file.text()));
+  } catch (e) {
+    toast('นำเข้าไม่ได้: ' + (e instanceof SyntaxError ? 'ไฟล์ไม่ใช่ไฟล์สำรองของแอปนี้' : e.message), { ms: 5000 });
+    return;
+  }
+  if (!state.user) return loginRestore(b);
+
+  // เข้าสู่ระบบอยู่ → นำเข้ามาแทนข้อมูลของผู้ใช้ปัจจุบัน
+  const hasData = D().stocks.length > 0;
+  const other = b.username && b.username !== state.user.username;
+  const ok = await confirmSheet({
+    title: 'นำเข้าข้อมูลจากไฟล์?',
+    body: `${backupSummary(b)}
+      ${other ? `<p>ไฟล์นี้เป็นของผู้ใช้ <b>${esc(b.username)}</b> — ข้อมูลจะถูกนำเข้ามาที่ผู้ใช้ <b>${esc(state.user.username)}</b></p>` : ''}
+      ${hasData ? '<p class="down">ข้อมูลปัจจุบันของผู้ใช้นี้จะถูกแทนที่ทั้งหมด (ระบบเก็บจุดกู้คืนไว้ให้ในหน้าตั้งค่า)</p>' : ''}`,
+    okText: 'นำเข้า',
+    danger: hasData,
+  });
+  if (!ok) return;
+  store.snapshot(state.user.id, D(), 'ก่อนนำเข้าไฟล์');
+  state.data = b.data;
+  state.filter = 'all';
+  state.tab = 'port';
+  commit();
+  render();
+  toast('นำเข้าข้อมูลแล้ว');
+}
+
+// นำเข้าจากหน้าเข้าสู่ระบบ → ได้ทั้งผู้ใช้และข้อมูล
+let pendingRestore = null;
+function loginRestore(b) {
+  pendingRestore = b;
+  const existing = b.username ? auth.findByName(b.username) : null;
+  const needNewPassword = !existing && !b.account; // ไฟล์ base data / ไฟล์ที่ไม่มีรหัสผ่าน
+  openSheet(`
+    <h3>นำเข้าไฟล์สำรอง</h3>
+    <div class="sheet-body">
+      ${backupSummary(b)}
+      ${existing ? `<p class="down">มีผู้ใช้ <b>${esc(existing.username)}</b> ในเครื่องนี้แล้ว — ข้อมูลเดิมจะถูกแทนที่ด้วยข้อมูลในไฟล์ (เก็บจุดกู้คืนไว้ให้)</p>` : ''}
+    </div>
+    <form data-form="restore" class="form" novalidate>
+      <label>ชื่อผู้ใช้<input name="username" value="${esc(b.username || '')}" ${b.username ? 'readonly' : ''} autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+      ${needNewPassword
+        ? `<p class="muted small">ไฟล์นี้ยังไม่มีรหัสผ่าน — ตั้งรหัสผ่านใหม่สำหรับผู้ใช้นี้</p>
+           <label>ตั้งรหัสผ่าน<input name="password" type="password" autocomplete="new-password" required></label>
+           <label>ยืนยันรหัสผ่าน<input name="password2" type="password" autocomplete="new-password" required></label>`
+        : `<label>รหัสผ่านของผู้ใช้นี้<input name="password" type="password" autocomplete="current-password" required></label>`}
+      <p class="err" hidden></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost" data-act="sheet-cancel">ยกเลิก</button>
+        <button type="submit" class="btn primary">นำเข้า</button>
+      </div>
+    </form>`);
+}
+
+async function submitRestore(f, fd) {
+  const b = pendingRestore;
+  if (!b) return closeSheet();
+  const err = f.querySelector('.err');
+  const btn = f.querySelector('[type=submit]');
+  const name = auth.normalizeName(fd.get('username'));
+  const pw = String(fd.get('password') || '');
+  btn.disabled = true;
+  try {
+    if (!auth.validName(name)) throw new Error('ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 . _ - ยาว 3–32 ตัว');
+    if (!pw) throw new Error('กรุณาใส่รหัสผ่าน');
+    const fromFile = b.account && b.username === name;
+    let user = auth.findByName(name);
+    if (user) {
+      // มีผู้ใช้ในเครื่องแล้ว → ต้องใช้รหัสผ่านของผู้ใช้ในเครื่องเท่านั้น
+      // (ไม่รับรหัสในไฟล์ เพราะไฟล์อาจถูกแก้ชื่อผู้ใช้เพื่อเข้าบัญชีคนอื่น)
+      if (!b.username) throw new Error('มีผู้ใช้ชื่อนี้ในเครื่องแล้ว — ใช้ชื่ออื่น หรือเข้าสู่ระบบเป็นผู้ใช้นั้นแล้วนำเข้าจากหน้าตั้งค่า');
+      if (!(await auth.verify(user, pw))) throw new Error('รหัสผ่านไม่ถูกต้อง (ใช้รหัสผ่านของผู้ใช้นี้ในเครื่องนี้)');
+      store.snapshot(user.id, store.load(user.id), 'ก่อนนำเข้าไฟล์สำรอง');
+    } else if (fromFile) {
+      if (!(await auth.verify(b.account, pw))) throw new Error('รหัสผ่านไม่ตรงกับในไฟล์สำรอง');
+      user = auth.createFromBackup(name, b.account);
+    } else {
+      if (fd.has('password2') && fd.get('password2') !== pw) throw new Error('รหัสผ่านทั้งสองช่องไม่ตรงกัน');
+      user = await auth.signup(name, pw);
+    }
+    store.save(user.id, b.data);
+    auth.log(user.username, true, 'restore');
+    auth.setSession(user.id);
+    pendingRestore = null;
+    closeSheet();
+    enterAs(user);
+    toast(`นำเข้าแล้ว — ยินดีต้อนรับ ${user.username}`);
+  } catch (ex) {
+    err.textContent = ex.message;
+    err.hidden = false;
+    btn.disabled = false;
+  }
+}
+
+/* ---------- session ---------- */
+function enterAs(user) {
+  state.user = user;
+  state.data = store.load(user.id);
+  state.tab = 'port';
+  state.filter = 'all';
+  render();
+  store.requestPersist().then((v) => {
+    state.persisted = v;
+  });
+}
+
+function doLogout() {
+  if (saveTimer) commit();
+  auth.logout(state.user.username);
+  $('#toast-root').innerHTML = '';
+  state.user = null;
+  state.data = null;
+  state.loginMode = 'login';
+  closeSheet();
+  render();
+}
+
+/* ---------- events ---------- */
+document.addEventListener('click', async (e) => {
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  const id = el.dataset.id;
+
+  switch (act) {
+    // login
+    case 'login-mode':
+      state.loginMode = state.loginMode === 'login' ? 'signup' : 'login';
+      renderLogin('', $('#login-form [name=username]')?.value || '');
+      break;
+    case 'pick-user': {
+      const inp = $('#login-form [name=username]');
+      inp.value = el.dataset.name;
+      $('#login-form [name=password]').focus();
+      break;
+    }
+
+    // sheets
+    case 'sheet-close':
+    case 'sheet-cancel':
+      closeSheet();
+      break;
+    case 'sheet-ok': {
+      const need = el.dataset.require;
+      if (need && $('#confirm-text')?.value.trim().toLowerCase() !== need.toLowerCase()) {
+        $('#confirm-text').classList.add('invalid');
+        return;
+      }
+      const r = sheetResolve;
+      sheetResolve = null;
+      closeSheet();
+      r && r(true);
+      break;
+    }
+
+    // nav
+    case 'tab':
+      state.tab = id;
+      render();
+      window.scrollTo(0, 0);
+      break;
+    case 'filter':
+      state.filter = id;
+      render();
+      break;
+    case 'user-menu':
+      openSheet(`
+        <h3>${esc(state.user.username)}</h3>
+        <div class="menu">
+          <button data-act="tab-settings">⚙ ตั้งค่า / สำรองข้อมูล</button>
+          <button data-act="logout">⎋ ออกจากระบบ</button>
+        </div>`);
+      break;
+    case 'tab-settings':
+      closeSheet();
+      state.tab = 'settings';
+      render();
+      break;
+    case 'logout':
+      doLogout();
+      break;
+
+    // groups
+    case 'group-add':
+      groupForm(null);
+      break;
+    case 'group-menu': {
+      const g = groupById(id);
+      if (g) groupMenu(g);
+      break;
+    }
+    case 'group-edit':
+      groupForm(groupById(id));
+      break;
+    case 'group-move': {
+      const list = groupsSorted();
+      if (moveItem(list, id, Number(el.dataset.dir))) {
+        commit();
+        render();
+      }
+      closeSheet();
+      break;
+    }
+    case 'group-del': {
+      const g = groupById(id);
+      if (g) await deleteGroup(g);
+      break;
+    }
+
+    // stocks
+    case 'stock-add':
+      stockSheet(null, id);
+      break;
+    case 'stock-open': {
+      const s = stockById(id);
+      if (s) stockSheet(s);
+      break;
+    }
+    case 'stock-move': {
+      const s = stockById(id);
+      if (!s) break;
+      const list = stocksOf(s.groupId);
+      if (moveItem(list, id, Number(el.dataset.dir))) {
+        commit();
+        render();
+      }
+      closeSheet();
+      break;
+    }
+    case 'stock-del': {
+      const s = stockById(id);
+      if (s) await deleteStock(s);
+      break;
+    }
+
+    // purchases
+    case 'save-round':
+      await saveRound(id);
+      break;
+    case 'purchase-del': {
+      const p = D().purchases.find((x) => x.id === id);
+      if (!p) break;
+      const s = stockById(p.stockId);
+      const reopen = el.dataset.reopen;
+      const ok = await confirmSheet({
+        title: 'ลบรายการซื้อนี้?',
+        body: `<p><b>${esc(s ? s.symbol : '?')}</b> · ${esc(thDate(p.date))} · ${fmt(p.amount)} บาท</p><p class="muted">ยอดรวมจะคำนวณใหม่ให้อัตโนมัติ</p>`,
+        okText: 'ลบรายการ',
+        danger: true,
+      });
+      if (!ok) {
+        if (reopen && stockById(reopen)) stockSheet(stockById(reopen));
+        break;
+      }
+      D().purchases = D().purchases.filter((x) => x.id !== id);
+      commit();
+      render();
+      if (reopen && stockById(reopen)) stockSheet(stockById(reopen));
+      toast('ลบรายการแล้ว');
+      break;
+    }
+
+    // settings
+    case 'export':
+      await doExport();
+      break;
+    case 'import':
+      $('#import-file').click();
+      break;
+    case 'install':
+      if (state.installPrompt) {
+        state.installPrompt.prompt();
+        await state.installPrompt.userChoice.catch(() => null);
+        state.installPrompt = null;
+        render();
+      }
+      break;
+    case 'snap-restore': {
+      const snap = store.listSnapshots(state.user.id).find((s) => s.id === id);
+      if (!snap) break;
+      const ok = await confirmSheet({
+        title: 'กู้คืนข้อมูลจากจุดนี้?',
+        body: `<p>${esc(thDateTime(snap.at))} · ${esc(snap.reason)}</p><p class="muted">ข้อมูลปัจจุบันจะถูกเก็บเป็นจุดกู้คืนใหม่ก่อน จึงย้อนกลับได้</p>`,
+        okText: 'กู้คืน',
+      });
+      if (!ok) break;
+      store.snapshot(state.user.id, D(), 'ก่อนกู้คืนจุดเดิม');
+      state.data = store.normalize(snap.data);
+      commit();
+      state.tab = 'port';
+      render();
+      toast('กู้คืนข้อมูลแล้ว');
+      break;
+    }
+    case 'pw-change':
+      openSheet(`
+        <h3>เปลี่ยนรหัสผ่าน</h3>
+        <form data-form="password" class="form" novalidate>
+          <label>รหัสผ่านเดิม<input name="old" type="password" autocomplete="current-password" required></label>
+          <label>รหัสผ่านใหม่<input name="new1" type="password" autocomplete="new-password" required></label>
+          <label>ยืนยันรหัสผ่านใหม่<input name="new2" type="password" autocomplete="new-password" required></label>
+          <p class="err" hidden></p>
+          <div class="sheet-actions">
+            <button type="button" class="btn ghost" data-act="sheet-cancel">ยกเลิก</button>
+            <button type="submit" class="btn primary">บันทึก</button>
+          </div>
+        </form>`);
+      break;
+    case 'wipe': {
+      const ok = await confirmSheet({
+        title: 'ล้างข้อมูลพอร์ตทั้งหมด?',
+        body: '<p>กลุ่ม หุ้น และประวัติการซื้อทั้งหมดของผู้ใช้นี้จะหายไป ควร Export สำรองก่อน</p>',
+        okText: 'ล้างข้อมูล',
+        danger: true,
+        requireText: state.user.username,
+      });
+      if (!ok) break;
+      store.snapshot(state.user.id, D(), 'ก่อนล้างข้อมูลทั้งหมด');
+      state.data = store.emptyData();
+      commit();
+      state.tab = 'port';
+      render();
+      toast('ล้างข้อมูลแล้ว');
+      break;
+    }
+    case 'user-del': {
+      const ok = await confirmSheet({
+        title: 'ลบผู้ใช้นี้ออกจากเครื่อง?',
+        body: '<p>ผู้ใช้และข้อมูลพอร์ตทั้งหมดของผู้ใช้นี้จะถูกลบ และกู้คืนไม่ได้ ควร Export สำรองก่อน</p>',
+        okText: 'ลบผู้ใช้',
+        danger: true,
+        requireText: state.user.username,
+      });
+      if (!ok) break;
+      clearTimeout(saveTimer);
+      store.remove(state.user.id);
+      store.removeSnapshots(state.user.id);
+      auth.deleteUser(state.user.id);
+      $('#toast-root').innerHTML = '';
+      state.user = null;
+      state.data = null;
+      render();
+      toast('ลบผู้ใช้แล้ว');
+      break;
+    }
+  }
+});
+
+// ช่องกรอกเงินรอบนี้ — อัปเดตเฉพาะปุ่มบันทึกของกลุ่ม ไม่ render ใหม่ทั้งหน้า (กันคีย์บอร์ดหุบ)
+document.addEventListener('input', (e) => {
+  const inp = e.target;
+  if (!inp.matches('input.amt')) return;
+  const s = stockById(inp.dataset.sid);
+  if (!s) return;
+  setDraft(s.id, inp.value.trim() === '' ? 0 : parseNum(inp.value));
+  commitSoon();
+  const btn = document.querySelector(`.save-btn[data-id="${s.groupId}"]`);
+  if (btn) {
+    const { sum, count } = draftSum(s.groupId);
+    btn.disabled = !count;
+    btn.textContent = saveLabel(sum, count);
+  }
+});
+document.addEventListener('focusin', (e) => {
+  if (e.target.matches('input.amt')) setTimeout(() => e.target.select(), 0);
+});
+document.addEventListener('focusout', (e) => {
+  const inp = e.target;
+  if (!inp.matches('input.amt')) return;
+  const s = stockById(inp.dataset.sid);
+  if (s) {
+    const d = draftOf(s);
+    inp.value = d ? d : '';
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches('input.amt')) e.target.blur();
+  if (e.key === 'Escape' && $('#sheet-root').classList.contains('open')) closeSheet();
+});
+
+document.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const fd = new FormData(f);
+
+  if (f.id === 'login-form') {
+    const btn = f.querySelector('[type=submit]');
+    btn.disabled = true;
+    const username = String(fd.get('username') || '');
+    try {
+      let user;
+      if (state.loginMode === 'signup') {
+        if (fd.get('password') !== fd.get('password2')) throw new Error('รหัสผ่านทั้งสองช่องไม่ตรงกัน');
+        user = await auth.signup(username, String(fd.get('password') || ''));
+      } else {
+        user = await auth.login(username, String(fd.get('password') || ''));
+      }
+      enterAs(user);
+    } catch (err) {
+      renderLogin(err.message, username);
+    }
+    return;
+  }
+
+  switch (f.dataset.form) {
+    case 'restore':
+      await submitRestore(f, fd);
+      break;
+    case 'group': {
+      const name = String(fd.get('name') || '').trim();
+      if (!name) {
+        f.querySelector('[name=name]').classList.add('invalid');
+        return;
+      }
+      const obj = { name, target: parseNum(fd.get('target')), color: String(fd.get('color') || COLORS[0]) };
+      if (f.dataset.id) {
+        Object.assign(groupById(f.dataset.id), obj);
+      } else {
+        const g = { id: store.uid('g'), ...obj, order: nextOrder(D().groups) };
+        D().groups.push(g);
+      }
+      commit();
+      closeSheet();
+      render();
+      toast('บันทึกกลุ่มแล้ว');
+      break;
+    }
+    case 'stock': {
+      const symbol = String(fd.get('symbol') || '').trim().toUpperCase();
+      if (!symbol) {
+        f.querySelector('[name=symbol]').classList.add('invalid');
+        return;
+      }
+      const obj = {
+        symbol,
+        description: String(fd.get('description') || '').trim(),
+        perRound: parseNum(fd.get('perRound')),
+        opening: parseNum(fd.get('opening')),
+        groupId: String(fd.get('groupId')),
+      };
+      if (f.dataset.id) {
+        const s = stockById(f.dataset.id);
+        const moved = s.groupId !== obj.groupId;
+        Object.assign(s, obj);
+        if (moved) s.order = nextOrder(stocksOf(obj.groupId).filter((x) => x.id !== s.id));
+      } else {
+        D().stocks.push({ id: store.uid('s'), ...obj, order: nextOrder(stocksOf(obj.groupId)) });
+      }
+      commit();
+      closeSheet();
+      render();
+      toast(`บันทึก ${symbol} แล้ว`);
+      break;
+    }
+    case 'purchase-add': {
+      const sid = f.dataset.sid;
+      const amount = parseNum(fd.get('amount'));
+      const date = String(fd.get('date') || '');
+      if (!amount || !date) {
+        f.querySelector(amount ? '[name=date]' : '[name=amount]').classList.add('invalid');
+        return;
+      }
+      D().purchases.push({ id: store.uid('p'), stockId: sid, roundId: null, date: new Date(date + 'T12:00:00').toISOString(), amount });
+      commit();
+      render();
+      stockSheet(stockById(sid));
+      toast('เพิ่มรายการซื้อแล้ว');
+      break;
+    }
+    case 'password': {
+      const err = f.querySelector('.err');
+      try {
+        if (fd.get('new1') !== fd.get('new2')) throw new Error('รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกัน');
+        await auth.changePassword(state.user.id, String(fd.get('old') || ''), String(fd.get('new1') || ''));
+        closeSheet();
+        toast('เปลี่ยนรหัสผ่านแล้ว');
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.hidden = false;
+      }
+      break;
+    }
+  }
+});
+
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'import-file') onImportFile(e.target);
+});
+
+// บันทึกค้างทันทีเมื่อสลับแอป/ปิดหน้า
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && saveTimer && state.user) commit();
+});
+
+// ขึ้นเดือนใหม่ขณะแอปเปิดค้าง → checkbox ล้างเอง
+let lastMonth = monthKey(new Date());
+setInterval(() => {
+  const mk = monthKey(new Date());
+  if (mk !== lastMonth) {
+    lastMonth = mk;
+    if (state.user && state.tab === 'port' && !document.activeElement?.matches('input')) render();
+  }
+}, 60000);
+
+/* ---------- PWA ---------- */
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  state.installPrompt = e;
+  if (state.user && state.tab === 'settings') render();
+});
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // แถบ "มีเวอร์ชันใหม่" อยู่ช่องของตัวเอง ไม่ถูก toast อื่นลบ
+  const showUpdate = (worker) => {
+    const root = $('#update-root');
+    root.innerHTML = '<div class="update-bar"><span>มีเวอร์ชันใหม่ของแอป</span><button>อัปเดต</button></div>';
+    root.querySelector('button').onclick = () => {
+      if (saveTimer && state.user) commit();
+      worker.postMessage('SKIP_WAITING');
+    };
+  };
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    if (reg.waiting && navigator.serviceWorker.controller) showUpdate(reg.waiting); // เวอร์ชันใหม่รอจากรอบก่อน
+    reg.addEventListener('updatefound', () => {
+      const nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) showUpdate(nw);
+      });
+    });
+    // แอปที่เปิดค้างไว้นาน → เช็คเวอร์ชันใหม่เมื่อกลับมาเปิด
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') reg.update().catch(() => {});
+    });
+  }).catch((e) => console.warn('SW register failed', e));
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    if (saveTimer && state.user) commit();
+    location.reload();
+  });
+}
+
+/* ---------- start ---------- */
+const u = auth.currentUser();
+if (u) enterAs(u);
+else render();
