@@ -15,7 +15,15 @@ const DATA = path.join(root, 'data');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const r2 = (n) => Math.round(n * 100) / 100;
 const GOLD_BAHT_FACTOR = (15.244 / 31.1034768) * 0.965; // ≈ 0.472954
-const NAMES = { 'GC=F': 'ทองคำโลก (USD/ออนซ์)', 'THB=X': 'ดอลลาร์สหรัฐ (USD/THB)', 'TH-GOLD': 'ทองคำแท่งไทย 96.5% (ประมาณ)' };
+const NAMES = {
+  'GC=F': 'ทองคำโลก (USD/ออนซ์)',
+  'THB=X': 'ดอลลาร์สหรัฐ (USD/THB)',
+  'TH-GOLD': 'ทองคำแท่งไทย 96.5% (ประมาณ)',
+  'BTC-USD': 'บิตคอยน์ (BTC/USD)',
+  'BTC-THB': 'บิตคอยน์ (BTC/THB)',
+};
+// ตัวที่คำนวณเป็นเงินบาทเอง: id → [ตัวตั้ง (USD), ตัวคูณ] — × USD/THB × ตัวคูณ
+const SYNTH = { 'TH-GOLD': ['GC=F', null], 'BTC-THB': ['BTC-USD', 1] };
 
 // วันที่ของแท่งราคา ตามเวลาของตลาดนั้น (ไม่ใช่ UTC) — เช่น USD/THB เปิดแท่ง 00:00 เวลาลอนดอน
 // ซึ่งช่วงหน้าร้อนคือ 23:00 UTC ของวันก่อน → ถ้าใช้ UTC วันที่จะเลื่อนไป 1 วัน
@@ -114,13 +122,13 @@ function build(sym, dailyRaw, monthlyRaw, meta) {
 }
 
 // ทองไทย: จับคู่ราคาทองโลกกับค่าเงินของวัน/เดือนเดียวกัน (ถ้าไม่มี ใช้ค่าล่าสุดก่อนหน้า)
-function combine(a, b, keyFn = null) {
+function combine(a, b, keyFn = null, factor = GOLD_BAHT_FACTOR) {
   const out = [];
   let j = 0;
   let bv = null;
   for (const [t, av] of a) {
     while (j < b.length && (keyFn ? keyFn(b[j][0]) <= keyFn(t) : b[j][0] <= t)) bv = b[j++][1];
-    if (bv != null) out.push([t, Math.round(av * bv * GOLD_BAHT_FACTOR)]);
+    if (bv != null) out.push([t, Math.round(av * bv * factor)]);
   }
   return out;
 }
@@ -175,30 +183,32 @@ for (const sym of symbols) {
   await sleep(150);
 }
 
-// ทองไทยโดยประมาณ
-if (built['GC=F'] && built['THB=X']) {
-  const g = built['GC=F'];
+// ราคาเป็นเงินบาทที่คำนวณเอง: ทองไทยโดยประมาณ / BTC/THB — จับคู่กับ USD/THB ของวัน/เดือน/เวลาเดียวกัน
+for (const [id, [srcSym, f]] of Object.entries(SYNTH)) {
+  const g = built[srcSym];
   const fx = built['THB=X'];
-  const daily = combine(g.daily, fx.daily);
-  const monthly = combine(g.monthly, fx.monthly, monthKey);
-  const t = build('TH-GOLD', daily, monthly, { currency: 'THB', regularMarketTime: g.q.at });
+  if (!g || !fx) continue;
+  const factor = f ?? GOLD_BAHT_FACTOR;
+  const daily = combine(g.daily, fx.daily, null, factor);
+  const monthly = combine(g.monthly, fx.monthly, monthKey, factor);
+  const t = build(id, daily, monthly, { currency: 'THB', regularMarketTime: g.q.at });
   if (g.intraRaw && fx.intraRaw) {
     const fxPts = fx.intraRaw.map((p) => [p[0], p[1]]);
-    const comb = combine(g.intraRaw.map((p) => [p[0], p[1]]), fxPts);
+    const comb = combine(g.intraRaw.map((p) => [p[0], p[1]]), fxPts, null, factor);
     const dayOf = new Map(g.intraRaw.map((p) => [p[0], p[2]]));
     t.intraday = intradayOf(comb.map(([tt, v]) => [tt, v, dayOf.get(tt)]));
   }
-  t.q.last = Math.round(g.q.last * fx.q.last * GOLD_BAHT_FACTOR);
-  t.q.prev = Math.round(g.q.prev * fx.q.prev * GOLD_BAHT_FACTOR);
+  t.q.last = Math.round(g.q.last * fx.q.last * factor);
+  t.q.prev = Math.round(g.q.prev * fx.q.prev * factor);
   t.chg.d = pct(t.q.last, t.q.prev);
-  built['TH-GOLD'] = t;
+  built[id] = t;
 }
 
 console.log(`\nok ${symbols.length - failed.length}/${symbols.length}`);
 if (failed.length) console.log('failed: ' + failed.join(', '));
 if (!Object.keys(built).length) {
   console.error('ดึงราคาไม่ได้เลย — ไม่เขียนทับ prices.json · กู้ s/*.json และ watch.json จากเว็บเดิม');
-  for (const sym of [...symbols, 'TH-GOLD']) await restoreDetail(sym);
+  for (const sym of [...symbols, ...Object.keys(SYNTH)]) await restoreDetail(sym);
   const w = await fromLive('data/watch.json');
   if (w) await writeFile(path.join(DATA, 'watch.json'), w);
   process.exit(1);
@@ -206,7 +216,7 @@ if (!Object.keys(built).length) {
 
 const updatedAt = new Date().toISOString();
 const out = {};
-for (const sym of [...symbols, 'TH-GOLD']) {
+for (const sym of [...symbols, ...Object.keys(SYNTH)]) {
   const b = built[sym];
   if (b) {
     const w = toTP(b.weekly);

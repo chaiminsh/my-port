@@ -19,6 +19,13 @@ export const money = (n, cur) => {
   return num + (cur ? ' ' + cur : '');
 };
 
+// ราคาแบบย่อสำหรับช่องแคบ: ≥ 1 ล้าน → 2.02M
+const moneyShort = (n, cur) => {
+  if (Math.abs(n) < 1e6) return money(n, cur);
+  const m = (n / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 }) + 'M';
+  return cur === 'USD' ? '$' + m : cur === 'THB' ? '฿' + m : m;
+};
+
 export const pctText = (pct) => {
   if (pct == null || !Number.isFinite(Number(pct))) return '—'; // ประวัติไม่ถึงช่วงนั้น
   const a = Math.abs(pct);
@@ -96,7 +103,7 @@ export function lineChart(ser, { purchaseDays = [], unit = 'ราคาปิ�
   const area = `M0,${H - padB} L${line.split(' ').join(' L')} L${plotW},${H - padB} Z`;
 
   const grid = ticks
-    .map((v) => `<line x1="0" x2="${plotW}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="grid"/><text x="${W - 2}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="axis">${v >= 10000 ? Math.round(v / 1000).toLocaleString('en-US') + 'k' : v.toLocaleString('en-US')}</text>`)
+    .map((v) => `<line x1="0" x2="${plotW}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="grid"/><text x="${W - 2}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="axis">${v >= 1e6 ? (v / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 }) + 'M' : v >= 10000 ? Math.round(v / 1000).toLocaleString('en-US') + 'k' : v.toLocaleString('en-US')}</text>`)
     .join('');
   // 1 วัน: จุดแรกคือราคาปิดรอบก่อน → ป้ายแรกใช้จุดที่ 2 (เวลาเปิดรอบนี้)
   const i0 = ser.intraday && span < 1.5 && ser.t.length > 2 ? 1 : 0;
@@ -145,11 +152,11 @@ export function lineChart(ser, { purchaseDays = [], unit = 'ราคาปิ�
     ${marks.length ? `<span><i class="lg-dot"></i>${buyLabel}</span>` : ''}
   </div>
   <div class="chart-stats">
-    <div><small>เริ่ม</small><b>${money(c.first, ser.cur)}</b></div>
-    <div><small>ล่าสุด</small><b>${money(c.last, ser.cur)}</b></div>
+    <div><small>เริ่ม</small><b>${moneyShort(c.first, ser.cur)}</b></div>
+    <div><small>ล่าสุด</small><b>${moneyShort(c.last, ser.cur)}</b></div>
     <div><small>เปลี่ยนแปลง</small><b class="${dirClass(c.pct)}">${pctText(c.pct)}</b></div>
-    <div><small>สูงสุด</small><b>${money(c.high, ser.cur)}</b></div>
-    <div><small>ต่ำสุด</small><b>${money(c.low, ser.cur)}</b></div>
+    <div><small>สูงสุด</small><b>${moneyShort(c.high, ser.cur)}</b></div>
+    <div><small>ต่ำสุด</small><b>${moneyShort(c.low, ser.cur)}</b></div>
   </div>`;
 }
 

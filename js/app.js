@@ -4,7 +4,7 @@ import * as auth from './auth.js';
 import * as prices from './prices.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -193,7 +193,7 @@ function render() {
 }
 
 /* ---------- กราฟ ---------- */
-const MACRO = ['TH-GOLD', 'GC=F', 'THB=X'];
+const MACRO = ['TH-GOLD', 'GC=F', 'THB=X', 'BTC-THB'];
 const curRange = () => state.ranges[state.gran] || prices.DEFAULT_RANGE[state.gran];
 
 const granChips = () => `
@@ -413,6 +413,7 @@ function renderMacro() {
         <div class="m-spark">${ser ? sparkline(ser, 110, 40) : ''}<small class="muted">${esc(plabel)}</small></div>
       </div>
       <div class="m-chg">${chgRow}</div>
+      ${sym === 'BTC-THB' ? '<p class="muted small m-note">คำนวณจาก BTC/USD × ค่าเงินบาท — อาจต่างจากราคาในกระดานเทรดไทย (เช่น Bitkub) เล็กน้อย · คริปโตซื้อขาย 24 ชม. "วันนี้" นับตั้งแต่ 07:00 น.</p>' : ''}
       ${sym === 'TH-GOLD' ? '<p class="muted small m-note">ประมาณจาก ราคาทองโลก × ค่าเงินบาท (บาททองคำ 15.244 กรัม, 96.5%) — อาจต่างจากราคาประกาศของสมาคมค้าทองคำเล็กน้อย</p>' : ''}
     </button>`;
   }
@@ -425,7 +426,7 @@ function openSymbolSheet(sym) {
   if (own) return stockSheet(own);
   const canAdd = !MACRO.includes(sym);
   openSheet(`
-    <h3>${esc(sym === 'THB=X' ? 'USD/THB' : sym)}</h3>
+    <h3>${esc(sym === 'THB=X' ? 'USD/THB' : sym === 'BTC-THB' ? 'BTC/THB' : sym)}</h3>
     ${chartBox(sym)}
     ${canAdd ? `<button class="btn primary wide" data-act="sym-add" data-sym="${esc(sym)}">＋ เพิ่ม ${esc(sym)} เข้าพอร์ต</button>` : ''}
     <div class="sheet-actions one"><button class="btn ghost" data-act="sheet-cancel">ปิด</button></div>`);
