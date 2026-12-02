@@ -4,7 +4,7 @@ import * as auth from './auth.js';
 import * as prices from './prices.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -79,8 +79,12 @@ const hasDraft = (s) => {
 };
 const draftOf = (s) => (hasDraft(s) ? D().drafts[s.id].v : lastPurchase(s));
 // นับเข้าการบันทึกรอบนี้ไหม: ตัวที่ซื้อแล้วเดือนนี้จะไม่ถูกนับซ้ำ เว้นแต่ผู้ใช้แก้ตัวเลขเอง (ซื้อเพิ่มอีกรอบ)
-// ติ๊กเอง: ผู้ใช้ติ๊กหุ้นที่ซื้อรอบนี้ (เก็บไว้ในเดือนนั้น) — ตัวที่บันทึกแล้วเดือนนี้ไม่ต้องติ๊กซ้ำ
-const isTicked = (s) => (D().checks || {})[s.id] === monthKey(new Date()) && !boughtThisMonth(s);
+// ติ๊กเอง: ผู้ใช้ติ๊กหุ้นที่ซื้อรอบนี้ (เก็บไว้ในเดือนนั้น) — ตัวที่บันทึกแล้วเดือนนี้ติ๊กอีกครั้ง = ซื้อเพิ่ม
+const isTicked = (s) => (D().checks || {})[s.id] === monthKey(new Date());
+const boughtCountThisMonth = (s) => {
+  const mk = monthKey(new Date());
+  return D().purchases.filter((p) => p.stockId === s.id && monthKey(p.date) === mk).length;
+};
 // นับเข้าการบันทึกรอบนี้ = ติ๊กไว้ + มีจำนวนเงิน
 const inRound = (s) => isTicked(s) && round2(draftOf(s)) > 0;
 const setDraft = (sid, v) => {
@@ -518,11 +522,16 @@ function rowSpark(s) {
   return `${sparkline(ser)}<i class="sdir ${dirClass(c.pct)}" title="5 ปี ${pctText(c.pct)}">${c.pct >= 0 ? '▲' : '▼'}</i>`;
 }
 
+// ✓ เขียว = บันทึกแล้วเดือนนี้ · ✓ ฟ้า = ติ๊กไว้รอบันทึก · ＋ ฟ้า = ติ๊กซื้อเพิ่ม (เดือนนี้บันทึกไปแล้ว) · ว่าง = ยังไม่ซื้อ
 function tickBox(s) {
   const b = boughtThisMonth(s);
-  const t = !b && isTicked(s);
-  const label = b ? 'บันทึกการซื้อแล้วเดือนนี้' : t ? 'ติ๊กไว้แล้ว รอกดบันทึก' : 'ยังไม่ได้ซื้อเดือนนี้ — แตะเพื่อติ๊ก';
-  return `<button class="cb ${b ? 'on' : t ? 'sel' : ''}" data-act="tick" data-id="${s.id}" role="checkbox" aria-checked="${b || t}" title="${label}" aria-label="${esc(s.symbol)}: ${label}">${b || t ? '✓' : ''}</button>`;
+  const t = isTicked(s);
+  const cls = t ? (b ? 'sel extra' : 'sel') : b ? 'on' : '';
+  const mark = t ? (b ? '+' : '✓') : b ? '✓' : '';
+  const label = t
+    ? b ? 'ติ๊กซื้อเพิ่ม รอกดบันทึก (แตะอีกครั้งเพื่อยกเลิก)' : 'ติ๊กไว้แล้ว รอกดบันทึก'
+    : b ? 'บันทึกแล้วเดือนนี้ — แตะเพื่อติ๊กซื้อเพิ่ม' : 'ยังไม่ได้ซื้อเดือนนี้ — แตะเพื่อติ๊ก';
+  return `<button class="cb ${cls}" data-act="tick" data-id="${s.id}" role="checkbox" aria-checked="${t || b}" title="${label}" aria-label="${esc(s.symbol)}: ${label}">${mark}</button>`;
 }
 
 function updateSaveBtn(gid) {
@@ -542,7 +551,7 @@ function renderStockRow(s) {
       <span class="sline"><b>${esc(s.symbol)}</b>${rowSpark(s)}</span>
       <small>${esc(s.description || 'แตะเพื่อแก้ไข')}</small>
     </button>
-    <input class="amt ${b && !hasDraft(s) ? 'done' : ''}" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่ซื้อ ${esc(s.symbol)} รอบล่าสุด / รอบนี้">
+    <input class="amt ${b && !isTicked(s) && !hasDraft(s) ? 'done' : ''}" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่ซื้อ ${esc(s.symbol)} รอบล่าสุด / รอบนี้">
     <div class="tot">${fmt(stockTotal(s))}</div>
     ${tickBox(s)}
   </div>`;
@@ -841,7 +850,7 @@ async function saveRound(gid) {
     title: 'ยืนยันบันทึกการซื้อรอบนี้',
     body: `
       <p class="muted">${esc(g.name)} · ${esc(thDate(new Date()))}</p>
-      <ul class="confirm-list">${items.map((x) => `<li><b>${esc(x.s.symbol)}</b><span>${fmt(x.amt)} บาท</span></li>`).join('')}</ul>
+      <ul class="confirm-list">${items.map((x) => { const n = boughtCountThisMonth(x.s); return `<li><b>${esc(x.s.symbol)}${n ? ` <small class="extra-note">ซื้อเพิ่ม · รอบที่ ${n + 1} ของเดือน</small>` : ''}</b><span>${fmt(x.amt)} บาท</span></li>`; }).join('')}</ul>
       <div class="confirm-total"><span>รวม ${items.length} ตัว</span><b>${fmt(sum)} บาท</b></div>
       ${noAmount.length ? `<p class="muted small">ติ๊กไว้แต่ยังไม่ใส่จำนวนเงิน (ไม่บันทึก): ${noAmount.map((s) => esc(s.symbol)).join(', ')}</p>` : ''}`,
     okText: 'บันทึก',
@@ -1295,15 +1304,17 @@ document.addEventListener('click', async (e) => {
     case 'tick': {
       const s = stockById(id);
       if (!s) break;
-      if (boughtThisMonth(s)) {
-        toast('บันทึกการซื้อเดือนนี้แล้ว — ถ้าบันทึกผิด ลบได้ที่แท็บประวัติ', { ms: 4000 });
-        break;
-      }
       if (!D().checks) D().checks = {};
       if (isTicked(s)) delete D().checks[s.id];
-      else D().checks[s.id] = monthKey(new Date());
+      else {
+        D().checks[s.id] = monthKey(new Date());
+        if (boughtThisMonth(s)) toast(`ติ๊กซื้อ ${s.symbol} เพิ่มอีกรอบในเดือนนี้ — กดบันทึกเพื่อยืนยัน (บันทึกผิด ลบได้ที่แท็บประวัติ)`, { ms: 4000 });
+      }
       commitSoon();
+      const row = el.closest('.srow');
       el.outerHTML = tickBox(s); // อัปเดตเฉพาะช่องนี้ ไม่ render ทั้งหน้า
+      const inp = row && row.querySelector('input.amt');
+      if (inp) inp.classList.toggle('done', boughtThisMonth(s) && !isTicked(s) && !hasDraft(s));
       updateSaveBtn(s.groupId);
       break;
     }

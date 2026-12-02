@@ -354,3 +354,10 @@ button.cb { width: 26px; height: 26px; padding: 0; cursor: pointer; position: re
 button.cb::after { content: ''; position: absolute; inset: -9px; } /* พื้นที่แตะใหญ่ขึ้น */
 .cb.sel { background: var(--chart-line); border-color: var(--chart-line); color: #062033; font-weight: 800; }
 .save-btn:disabled { font-weight: 500; }
+
+/* v1.7: ＋ ฟ้า = ติ๊กซื้อเพิ่มในเดือนเดียวกัน */
+.cb.sel.extra { font-size: 17px; line-height: 1; }
+.extra-note { display: inline-block; margin-left: 6px; font-weight: 600; font-size: 11.5px; color: #062033; background: var(--chart-line); border-radius: 6px; padding: 1px 6px; }
+
+/* หน้าต่างเปิดอยู่ → ข้อความแจ้งย้ายไปด้านบน ไม่ทับปุ่ม/รายการในหน้าต่าง */
+body.noscroll #toast-root { bottom: auto; top: calc(12px + var(--safe-top)); }
