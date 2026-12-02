@@ -348,3 +348,9 @@ input[readonly] { opacity: .7; }
 .m-spark { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .m-spark small { font-size: 10.5px; }
 .m-chg span.sel { color: var(--text); background: var(--panel2); border-radius: 6px; padding: 1px 6px; }
+
+/* v1.6: checkbox ติ๊กเอง — ✓ ฟ้า = ติ๊กไว้รอบันทึก · ✓ เขียว = บันทึกแล้วเดือนนี้ */
+button.cb { width: 26px; height: 26px; padding: 0; cursor: pointer; position: relative; }
+button.cb::after { content: ''; position: absolute; inset: -9px; } /* พื้นที่แตะใหญ่ขึ้น */
+.cb.sel { background: var(--chart-line); border-color: var(--chart-line); color: #062033; font-weight: 800; }
+.save-btn:disabled { font-weight: 500; }

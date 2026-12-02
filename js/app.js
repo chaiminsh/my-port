@@ -4,7 +4,7 @@ import * as auth from './auth.js';
 import * as prices from './prices.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -79,7 +79,10 @@ const hasDraft = (s) => {
 };
 const draftOf = (s) => (hasDraft(s) ? D().drafts[s.id].v : lastPurchase(s));
 // นับเข้าการบันทึกรอบนี้ไหม: ตัวที่ซื้อแล้วเดือนนี้จะไม่ถูกนับซ้ำ เว้นแต่ผู้ใช้แก้ตัวเลขเอง (ซื้อเพิ่มอีกรอบ)
-const inRound = (s) => round2(draftOf(s)) > 0 && (!boughtThisMonth(s) || hasDraft(s));
+// ติ๊กเอง: ผู้ใช้ติ๊กหุ้นที่ซื้อรอบนี้ (เก็บไว้ในเดือนนั้น) — ตัวที่บันทึกแล้วเดือนนี้ไม่ต้องติ๊กซ้ำ
+const isTicked = (s) => (D().checks || {})[s.id] === monthKey(new Date()) && !boughtThisMonth(s);
+// นับเข้าการบันทึกรอบนี้ = ติ๊กไว้ + มีจำนวนเงิน
+const inRound = (s) => isTicked(s) && round2(draftOf(s)) > 0;
 const setDraft = (sid, v) => {
   D().drafts[sid] = { v: round2(v), mk: monthKey(new Date()) };
 };
@@ -479,7 +482,7 @@ function backupReminder() {
   </div>`;
 }
 
-const saveLabel = (sum, count) => (count ? `บันทึกการซื้อรอบนี้ · ${fmtShort(sum)} บาท (${count} ตัว)` : 'บันทึกการซื้อรอบนี้');
+const saveLabel = (sum, count) => (count ? `บันทึกการซื้อรอบนี้ · ${fmtShort(sum)} บาท (${count} ตัว)` : 'ติ๊ก ☐ หุ้นที่ซื้อ แล้วกดบันทึก');
 
 function renderGroup(g) {
   const stocks = stocksOf(g.id);
@@ -515,6 +518,21 @@ function rowSpark(s) {
   return `${sparkline(ser)}<i class="sdir ${dirClass(c.pct)}" title="5 ปี ${pctText(c.pct)}">${c.pct >= 0 ? '▲' : '▼'}</i>`;
 }
 
+function tickBox(s) {
+  const b = boughtThisMonth(s);
+  const t = !b && isTicked(s);
+  const label = b ? 'บันทึกการซื้อแล้วเดือนนี้' : t ? 'ติ๊กไว้แล้ว รอกดบันทึก' : 'ยังไม่ได้ซื้อเดือนนี้ — แตะเพื่อติ๊ก';
+  return `<button class="cb ${b ? 'on' : t ? 'sel' : ''}" data-act="tick" data-id="${s.id}" role="checkbox" aria-checked="${b || t}" title="${label}" aria-label="${esc(s.symbol)}: ${label}">${b || t ? '✓' : ''}</button>`;
+}
+
+function updateSaveBtn(gid) {
+  const btn = document.querySelector(`.save-btn[data-id="${gid}"]`);
+  if (!btn) return;
+  const { sum, count } = draftSum(gid);
+  btn.disabled = !count;
+  btn.textContent = saveLabel(sum, count);
+}
+
 function renderStockRow(s) {
   const b = boughtThisMonth(s);
   const d = draftOf(s);
@@ -526,7 +544,7 @@ function renderStockRow(s) {
     </button>
     <input class="amt ${b && !hasDraft(s) ? 'done' : ''}" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่ซื้อ ${esc(s.symbol)} รอบล่าสุด / รอบนี้">
     <div class="tot">${fmt(stockTotal(s))}</div>
-    <span class="cb ${b ? 'on' : ''}" title="${b ? 'ซื้อแล้วเดือนนี้' : 'ยังไม่ได้ซื้อเดือนนี้'}" aria-label="${b ? 'ซื้อแล้วเดือนนี้' : 'ยังไม่ได้ซื้อเดือนนี้'}">${b ? '✓' : ''}</span>
+    ${tickBox(s)}
   </div>`;
 }
 
@@ -733,7 +751,10 @@ async function deleteGroup(g) {
   D().groups = D().groups.filter((x) => x.id !== g.id);
   D().stocks = D().stocks.filter((s) => !sids.has(s.id));
   D().purchases = D().purchases.filter((p) => !sids.has(p.stockId));
-  sids.forEach((id) => delete D().drafts[id]);
+  sids.forEach((id) => {
+    delete D().drafts[id];
+    if (D().checks) delete D().checks[id];
+  });
   commit();
   render();
   toast('ลบกลุ่มแล้ว');
@@ -798,6 +819,7 @@ async function deleteStock(s) {
   D().stocks = D().stocks.filter((x) => x.id !== s.id);
   D().purchases = D().purchases.filter((p) => p.stockId !== s.id);
   delete D().drafts[s.id];
+  if (D().checks) delete D().checks[s.id];
   commit();
   render();
   toast(`ลบ ${s.symbol} แล้ว`);
@@ -809,24 +831,33 @@ async function saveRound(gid) {
   const items = stocksOf(gid)
     .filter(inRound)
     .map((s) => ({ s, amt: round2(draftOf(s)) }));
-  if (!items.length) return;
+  const noAmount = stocksOf(gid).filter((s) => isTicked(s) && !(round2(draftOf(s)) > 0));
+  if (!items.length) {
+    toast(noAmount.length ? `ใส่จำนวนเงินของ ${noAmount.map((s) => s.symbol).join(', ')} ก่อน` : 'ติ๊ก ☐ หุ้นที่ซื้อรอบนี้ก่อน', { ms: 4000 });
+    return;
+  }
   const sum = round2(items.reduce((a, x) => a + x.amt, 0));
   const ok = await confirmSheet({
     title: 'ยืนยันบันทึกการซื้อรอบนี้',
     body: `
       <p class="muted">${esc(g.name)} · ${esc(thDate(new Date()))}</p>
       <ul class="confirm-list">${items.map((x) => `<li><b>${esc(x.s.symbol)}</b><span>${fmt(x.amt)} บาท</span></li>`).join('')}</ul>
-      <div class="confirm-total"><span>รวม ${items.length} ตัว</span><b>${fmt(sum)} บาท</b></div>`,
+      <div class="confirm-total"><span>รวม ${items.length} ตัว</span><b>${fmt(sum)} บาท</b></div>
+      ${noAmount.length ? `<p class="muted small">ติ๊กไว้แต่ยังไม่ใส่จำนวนเงิน (ไม่บันทึก): ${noAmount.map((s) => esc(s.symbol)).join(', ')}</p>` : ''}`,
     okText: 'บันทึก',
   });
   if (!ok) return;
   const roundId = store.uid('r');
   const now = new Date().toISOString();
   const prevDrafts = {};
+  const prevChecks = {};
+  if (!D().checks) D().checks = {};
   for (const { s, amt } of items) {
     D().purchases.push({ id: store.uid('p'), stockId: s.id, roundId, date: now, amount: amt });
     prevDrafts[s.id] = D().drafts[s.id];
     delete D().drafts[s.id];
+    prevChecks[s.id] = D().checks[s.id];
+    delete D().checks[s.id];
   }
   commit();
   render();
@@ -841,6 +872,7 @@ async function saveRound(gid) {
         if (D().drafts[k]) continue; // พิมพ์ตัวเลขใหม่หลังบันทึกแล้ว → เก็บค่าใหม่ไว้
         if (v !== undefined) D().drafts[k] = v;
       }
+      for (const [k, v] of Object.entries(prevChecks)) if (v) D().checks[k] = v; // ติ๊กกลับมาเหมือนก่อนบันทึก
       commit();
       render();
       toast('ยกเลิกการบันทึกรอบนี้แล้ว');
@@ -1260,6 +1292,21 @@ document.addEventListener('click', async (e) => {
     }
 
     // purchases
+    case 'tick': {
+      const s = stockById(id);
+      if (!s) break;
+      if (boughtThisMonth(s)) {
+        toast('บันทึกการซื้อเดือนนี้แล้ว — ถ้าบันทึกผิด ลบได้ที่แท็บประวัติ', { ms: 4000 });
+        break;
+      }
+      if (!D().checks) D().checks = {};
+      if (isTicked(s)) delete D().checks[s.id];
+      else D().checks[s.id] = monthKey(new Date());
+      commitSoon();
+      el.outerHTML = tickBox(s); // อัปเดตเฉพาะช่องนี้ ไม่ render ทั้งหน้า
+      updateSaveBtn(s.groupId);
+      break;
+    }
     case 'save-round':
       await saveRound(id);
       break;

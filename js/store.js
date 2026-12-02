@@ -4,7 +4,7 @@
 const DATA_PREFIX = 'myport:data:';
 
 export function emptyData() {
-  return { version: 1, groups: [], stocks: [], purchases: [], drafts: {}, lastExport: null };
+  return { version: 1, groups: [], stocks: [], purchases: [], drafts: {}, checks: {}, lastExport: null };
 }
 
 export function uid(prefix = 'id') {
@@ -91,6 +91,13 @@ export function normalize(d) {
       if (!sid || !dv || typeof dv !== 'object') continue;
       const v = Number(dv.v);
       if (Number.isFinite(v) && v >= 0 && isMonthKey(dv.mk)) out.drafts[sid] = { v: Math.round(v * 100) / 100, mk: dv.mk };
+    }
+  }
+  // checks = { stockId: 'YYYY-MM' } — หุ้นที่ผู้ใช้ติ๊กไว้ว่าจะบันทึกซื้อในเดือนนั้น (ยังไม่กดบันทึก)
+  if (d.checks && typeof d.checks === 'object') {
+    for (const [k, mk] of Object.entries(d.checks)) {
+      const sid = smap.get(k);
+      if (sid && isMonthKey(mk)) out.checks[sid] = mk;
     }
   }
   out.lastExport = isDate(d.lastExport) ? d.lastExport : null;
