@@ -2,9 +2,9 @@
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as prices from './prices.js';
-import { sparkline, lineChart, attachCharts, pctText, dirClass } from './chart.js';
+import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -13,7 +13,11 @@ const state = {
   tab: 'port',
   filter: 'all',
   loginMode: 'login',
-  range: '5Y',
+  gran: 'w', // ความถี่กราฟ: d รายวัน / w รายสัปดาห์ / m รายเดือน
+  ranges: { ...prices.DEFAULT_RANGE },
+  chartTab: 'mine',
+  watch: { status: 'idle', data: null, at: 0 },
+  watchBasis: 'd',
   persisted: false,
   installPrompt: null,
 };
@@ -60,13 +64,21 @@ const boughtThisMonth = (s) => {
   const mk = monthKey(new Date());
   return D().purchases.some((p) => p.stockId === s.id && monthKey(p.date) === mk);
 };
-// เงินที่จะซื้อรอบนี้: ค่าที่ผู้ใช้พิมพ์ไว้ในเดือนนี้ / ถ้ายังไม่พิมพ์ = ราคาต่อรอบ (ถ้าเดือนนี้ซื้อแล้ว = 0)
-// ค่าที่พิมพ์ไว้เดือนก่อนจะไม่ถูกใช้ — ขึ้นเดือนใหม่กลับไปใช้ราคาต่อรอบเสมอ
-const draftOf = (s) => {
-  const d = D().drafts[s.id];
-  if (d && d.mk === monthKey(new Date())) return d.v;
-  return boughtThisMonth(s) ? 0 : s.perRound || 0;
+// ยอดซื้อครั้งล่าสุดของหุ้น (0 ถ้ายังไม่เคยซื้อในแอป)
+const lastPurchase = (s) => {
+  let best = null;
+  for (const p of D().purchases) if (p.stockId === s.id && (!best || p.date > best.date)) best = p;
+  return best ? best.amount : 0;
 };
+// ช่อง "รอบล่าสุด (บาท)": ค่าที่ผู้ใช้แก้ไว้ในเดือนนี้ / ถ้ายังไม่แก้ = ยอดซื้อครั้งล่าสุด (ไม่มีประวัติ = 0)
+// ค่าที่แก้ไว้เดือนก่อนไม่ถูกใช้ — ขึ้นเดือนใหม่กลับไปแสดงยอดครั้งล่าสุดเสมอ
+const hasDraft = (s) => {
+  const d = D().drafts[s.id];
+  return !!(d && d.mk === monthKey(new Date()));
+};
+const draftOf = (s) => (hasDraft(s) ? D().drafts[s.id].v : lastPurchase(s));
+// นับเข้าการบันทึกรอบนี้ไหม: ตัวที่ซื้อแล้วเดือนนี้จะไม่ถูกนับซ้ำ เว้นแต่ผู้ใช้แก้ตัวเลขเอง (ซื้อเพิ่มอีกรอบ)
+const inRound = (s) => round2(draftOf(s)) > 0 && (!boughtThisMonth(s) || hasDraft(s));
 const setDraft = (sid, v) => {
   D().drafts[sid] = { v: round2(v), mk: monthKey(new Date()) };
 };
@@ -75,7 +87,7 @@ const draftSum = (gid) => {
   let count = 0;
   for (const s of stocksOf(gid)) {
     const a = round2(draftOf(s));
-    if (a > 0) {
+    if (inRound(s)) {
       sum += a;
       count++;
     }
@@ -173,10 +185,18 @@ function render() {
 }
 
 /* ---------- กราฟ ---------- */
+const MACRO = ['TH-GOLD', 'GC=F', 'THB=X'];
+const curRange = () => state.ranges[state.gran] || prices.DEFAULT_RANGE[state.gran];
+
+const granChips = () => `
+  <div class="seg" role="group" aria-label="ความถี่">
+    ${Object.entries(prices.GRANS).map(([k, g]) => `<button class="${state.gran === k ? 'on' : ''}" data-act="gran" data-id="${k}">${g.label}</button>`).join('')}
+  </div>`;
 const rangeChips = () => `
   <div class="range-chips" role="group" aria-label="ช่วงเวลา">
-    ${prices.RANGES.map((r) => `<button class="chip ${state.range === r.id ? 'on' : ''}" data-act="range" data-id="${r.id}">${r.label}</button>`).join('')}
+    ${prices.GRANS[state.gran].ranges.map(([id, label]) => `<button class="chip ${curRange() === id ? 'on' : ''}" data-act="range" data-id="${id}">${label}</button>`).join('')}
   </div>`;
+const chartControls = () => granChips() + rangeChips();
 
 const priceNote = () =>
   prices.updatedAt()
@@ -185,21 +205,47 @@ const priceNote = () =>
 
 const purchaseDaysOf = (sid) => purchasesOf(sid).map((p) => Math.floor(Date.parse(p.date) / 86400000));
 
-// เนื้อหากราฟในหน้าหุ้น (แทนที่เฉพาะกล่องนี้เมื่อเปลี่ยนช่วงเวลา)
-function stockChartInner(s) {
-  if (!prices.ready()) return `${rangeChips()}<p class="muted small center chart-empty">กำลังโหลดราคา…</p>`;
-  const ser = prices.series(s.symbol, state.range);
-  if (!ser) {
-    return `<p class="muted small chart-empty">ยังไม่มีข้อมูลราคาของ <b>${esc(s.symbol)}</b> — ตรวจชื่อหุ้นให้ตรงกับตลาด (เช่น BRK-B) หรือแจ้งผู้ดูแลให้เพิ่มหุ้นนี้ในรายการดึงราคา</p>`;
-  }
-  return `${rangeChips()}${ser.name ? `<p class="muted small chart-name">${esc(ser.name)}</p>` : ''}${lineChart(ser, { purchaseDays: purchaseDaysOf(s.id) })}${priceNote()}`;
+// รายวัน/รายเดือนต้องโหลดไฟล์ของหุ้นแต่ละตัวเพิ่ม → โหลดเสร็จแล้ววาดใหม่
+function ensureDetail(symbols) {
+  if (!prices.ready() || !prices.needsDetail(state.gran)) return;
+  const need = [...new Set(symbols)].filter((sym) => prices.info(sym) && prices.detailState(sym) === 'loading');
+  if (need.length) Promise.all(need.map((sym) => prices.loadDetail(sym))).then(refreshPrices);
 }
 
+// เนื้อหากล่องกราฟ (หน้าหุ้น / หน้าดูหุ้นอื่น) — แทนที่เฉพาะกล่องนี้เมื่อเปลี่ยนความถี่/ช่วง
+function chartBoxInner(sym, sid = null) {
+  if (!prices.ready()) return `${chartControls()}<p class="muted small center chart-empty">กำลังโหลดราคา…</p>`;
+  if (!prices.info(sym)) {
+    return `<p class="muted small chart-empty">ยังไม่มีข้อมูลราคาของ <b>${esc(sym)}</b> — ตรวจชื่อหุ้นให้ตรงกับตลาด (เช่น BRK-B) หรือแจ้งผู้ดูแลให้เพิ่มหุ้นนี้ในรายการดึงราคา</p>`;
+  }
+  const ser = prices.series(sym, state.gran, curRange());
+  if (!ser) {
+    if (prices.needsDetail(state.gran) && prices.detailState(sym) === 'loading') {
+      ensureDetail([sym]);
+      return `${chartControls()}<p class="muted small center chart-empty">กำลังโหลดกราฟ${prices.GRANS[state.gran].label}… (ต้องต่อเน็ตครั้งแรก)</p>`;
+    }
+    if (prices.needsDetail(state.gran) && prices.detailState(sym) === 'error') {
+      return `${chartControls()}<p class="muted small center chart-empty">โหลดกราฟ${prices.GRANS[state.gran].label}ไม่ได้ — ต้องต่อเน็ต (จะโหลดใหม่เองเมื่อเน็ตกลับมา) หรือเลือก "รายสัปดาห์" ซึ่งดูได้แม้ไม่มีเน็ต</p>`;
+    }
+    return `${chartControls()}<p class="muted small center chart-empty">ไม่มีข้อมูล${prices.GRANS[state.gran].label}ของ ${esc(sym)} — ลองเลือก "รายสัปดาห์"</p>`;
+  }
+  return `${chartControls()}${ser.name ? `<p class="muted small chart-name">${esc(ser.name)}</p>` : ''}${lineChart(ser, { purchaseDays: sid ? purchaseDaysOf(sid) : [], unit: prices.GRANS[state.gran].unit })}${priceNote()}`;
+}
+const chartBox = (sym, sid = null) => `<div class="chart-box" data-sym="${esc(sym)}" data-sid="${sid || ''}">${chartBoxInner(sym, sid)}</div>`;
+
 function renderCharts() {
+  const tabs = [['mine', 'หุ้นของฉัน'], ['watch', 'หุ้นน่าสนใจ'], ['macro', 'ทอง & ค่าเงิน']];
+  const head = `<div class="ctabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" class="${state.chartTab === k ? 'on' : ''}" data-act="ctab" data-id="${k}">${l}</button>`).join('')}</div>`;
+  const body = state.chartTab === 'watch' ? renderWatch() : state.chartTab === 'macro' ? renderMacro() : renderMine();
+  return head + body;
+}
+
+function renderMine() {
   const groups = groupsSorted();
-  if (!groups.length) return `<div class="card empty"><div class="empty-ic">📊</div><h3>ยังไม่มีหุ้น</h3><p>เพิ่มกลุ่มและหุ้นในหน้าพอร์ตก่อน แล้วกราฟจะแสดงที่นี่</p></div>`;
-  const rangeLabel = prices.RANGES.find((r) => r.id === state.range)?.label || '';
-  let html = `${rangeChips()}${priceNote()}`;
+  if (!groups.length) return `<div class="card empty"><div class="empty-ic">📊</div><h3>ยังไม่มีหุ้น</h3><p>เพิ่มกลุ่มและหุ้นในหน้าพอร์ตก่อน หรือดูแท็บ "หุ้นน่าสนใจ"</p></div>`;
+  ensureDetail(D().stocks.map((s) => s.symbol));
+  const rangeLabel = prices.GRANS[state.gran].ranges.find((r) => r[0] === curRange())?.[1] || '';
+  let html = `${chartControls()}${priceNote()}`;
   for (const g of groups) {
     const stocks = stocksOf(g.id);
     if (!stocks.length) continue;
@@ -207,32 +253,136 @@ function renderCharts() {
     <section class="card chart-group" style="--gc:${esc(g.color)}">
       <div class="cg-head"><i class="dot"></i><b>${esc(g.name)}</b><span class="muted small">เปลี่ยนแปลง ${esc(rangeLabel)}</span></div>
       ${stocks.map((s) => {
-        const ser = prices.ready() ? prices.series(s.symbol, state.range) : null;
+        const ser = prices.ready() ? prices.series(s.symbol, state.gran, curRange()) : null;
         const c = ser ? prices.change(ser) : null;
+        const loadingDetail = !ser && prices.ready() && prices.info(s.symbol) && prices.needsDetail(state.gran) && prices.detailState(s.symbol) === 'loading';
         return `
         <button class="cg-row" data-act="stock-open" data-id="${s.id}">
           <span class="cg-name"><b>${esc(s.symbol)}</b><small>${esc(s.description || ser?.name || '')}</small></span>
-          <span class="cg-spark">${ser ? sparkline(ser, 96, 30) : '<small class="muted">ไม่มีข้อมูล</small>'}</span>
-          <span class="cg-val">${c ? `<b class="${dirClass(c.pct)}">${pctText(c.pct)}</b><small>${ser.cur === 'USD' ? '$' : ''}${c.last.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</small>` : ''}</span>
+          <span class="cg-spark">${ser ? sparkline(ser, 96, 30) : `<small class="muted">${loadingDetail ? 'กำลังโหลด…' : 'ไม่มีข้อมูล'}</small>`}</span>
+          <span class="cg-val">${c ? `<b class="${dirClass(c.pct)}">${pctText(c.pct)}</b><small>${money(c.last, ser.cur)}</small>` : ''}</span>
         </button>`;
       }).join('')}
     </section>`;
   }
-  return html + '<p class="muted small center">แตะที่หุ้นเพื่อดูกราฟเต็ม เลื่อนนิ้วบนกราฟเพื่อดูราคาแต่ละสัปดาห์</p>';
+  return html + '<p class="muted small center">แตะที่หุ้นเพื่อดูกราฟเต็ม เลื่อนนิ้วบนกราฟเพื่อดูราคาแต่ละจุด</p>';
+}
+
+// หุ้นน่าสนใจ — โหลดจากเน็ตทุกครั้งที่เปิด (เก็บไว้ 10 นาที) ไม่มีเน็ต = ไม่แสดง
+const WATCH_BASIS = [['d', 'วันนี้'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']];
+const watchOffline = (why) =>
+  `<div class="card empty"><div class="empty-ic">📡</div><h3>${why === 'offline' ? 'ต้องต่ออินเทอร์เน็ต' : 'โหลดข้อมูลไม่สำเร็จ'}</h3><p>หน้านี้แสดงเฉพาะตอนต่อเน็ต เพื่อให้เห็นราคาล่าสุดเสมอ</p><button class="btn ghost wide" data-act="watch-reload">ลองอีกครั้ง</button></div>`;
+// เน็ตหลุด/กลับมา ขณะเปิดแท็บหุ้นน่าสนใจ → วาดใหม่
+['online', 'offline'].forEach((ev) =>
+  window.addEventListener(ev, () => {
+    if (ev === 'online') {
+      if (state.watch.status !== 'ok') state.watch = { status: 'idle', data: null, at: 0 };
+      prices.clearDetailErrors();
+      refreshChartBox();
+    }
+    if (state.user && state.tab === 'chart' && state.chartTab === 'watch' && !document.activeElement?.matches('input, select, textarea')) render();
+  })
+);
+
+function renderWatch() {
+  if (!navigator.onLine) return watchOffline('offline'); // ไม่มีเน็ต → ไม่แสดง แม้เคยโหลดไว้
+  const w = state.watch;
+  const stale = w.status === 'ok' && Date.now() - w.at > 10 * 60 * 1000;
+  if (w.status === 'idle' || stale) {
+    if (!stale) state.watch = { status: 'loading', data: null, at: 0 };
+    else state.watch = { ...w, at: Date.now() }; // แสดงของเดิมระหว่างโหลดใหม่
+    prices.loadWatch().then((res) => {
+      if (res.data) state.watch = { status: 'ok', data: res.data, at: Date.now() };
+      else if (state.watch.data) state.watch = { ...state.watch, at: Date.now() }; // โหลดใหม่ไม่ได้ → แสดงของเดิมต่อ (ยังต่อเน็ตอยู่)
+      else state.watch = { status: res.offline ? 'offline' : 'error', data: null, at: Date.now() };
+      if (state.user && state.tab === 'chart' && state.chartTab === 'watch' && !document.activeElement?.matches('input, select, textarea')) render();
+    });
+  }
+  if (state.watch.status === 'loading') return '<div class="card empty"><div class="empty-ic">⏳</div><p>กำลังโหลดหุ้นน่าสนใจ…</p></div>';
+  if (state.watch.status === 'offline' || state.watch.status === 'error') return watchOffline(state.watch.status);
+  const data = state.watch.data;
+  const owned = new Set(D().stocks.map((s) => s.symbol.toUpperCase()));
+  const basis = state.watchBasis;
+  const basisLabel = WATCH_BASIS.find((b) => b[0] === basis)[1];
+  let html = `
+    <div class="range-chips" role="group" aria-label="เทียบการเปลี่ยนแปลง">${WATCH_BASIS.map(([k, l]) => `<button class="chip ${basis === k ? 'on' : ''}" data-act="wbasis" data-id="${k}">${l}</button>`).join('')}</div>
+    <p class="muted small">ไม่รวมหุ้นที่มีในพอร์ตแล้ว · เรียงตามการเปลี่ยนแปลง${esc(basisLabel)} มากไปน้อย · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>`;
+  for (const c of data.cats || []) {
+    const items = (c.items || []).filter((it) => !owned.has(String(it.s).toUpperCase())).sort((a, b) => (b.chg?.[basis] ?? -Infinity) - (a.chg?.[basis] ?? -Infinity));
+    if (!items.length) continue;
+    html += `
+    <section class="card chart-group watch">
+      <div class="cg-head"><b>${esc(c.cat)}</b><span class="muted small">${items.length} ตัว</span></div>
+      ${items.map((it) => {
+        const v = it.chg?.[basis] ?? null;
+        const sp = Array.isArray(it.sp) && it.sp.length > 1 ? { t: it.sp.map((_, i) => i), p: it.sp.map(Number) } : null;
+        return `
+        <button class="cg-row" data-act="sym-open" data-sym="${esc(it.s)}">
+          <span class="cg-name"><b>${esc(it.s)}</b><small>${esc(it.name || '')}</small></span>
+          <span class="cg-spark">${sp ? sparkline(sp, 96, 30, { neutral: true }) : ''}</span>
+          <span class="cg-val"><b class="${dirClass(v)}">${pctText(v)}</b><small>${money(Number(it.last) || 0, it.cur)}</small></span>
+        </button>`;
+      }).join('')}
+    </section>`;
+  }
+  return html + '<p class="muted small center">กราฟย่อ = 1 ปีล่าสุด · แตะเพื่อดูกราฟเต็ม และเพิ่มเข้าพอร์ตได้</p>';
+}
+
+// ทอง & ค่าเงิน — ใช้ราคาที่เก็บในเครื่องได้ (บอกเวลาข้อมูลเสมอ)
+function renderMacro() {
+  if (!prices.ready()) return '<div class="card empty"><div class="empty-ic">⏳</div><p>กำลังโหลดราคา… (ต้องมีเน็ตครั้งแรก)</p></div>';
+  let html = '';
+  for (const sym of MACRO) {
+    const x = prices.info(sym);
+    if (!x || !x.q) continue;
+    const diff = x.q.last - x.q.prev;
+    const d = Number(x.chg?.d ?? 0);
+    const ser = prices.series(sym, 'w', '1Y');
+    const big = sym === 'THB=X' ? `1 USD = ${x.q.last.toFixed(2)} บาท` : money(x.q.last, x.cur);
+    const diffText = sym === 'THB=X' ? Math.abs(diff).toFixed(2) + ' บาท' : money(Math.abs(diff), x.cur);
+    html += `
+    <button class="card macro" data-act="sym-open" data-sym="${esc(sym)}">
+      <div class="m-head"><b>${esc(x.name || sym)}</b><span class="muted small">${esc(thDateTime(x.q.at * 1000))}</span></div>
+      <div class="m-body">
+        <div>
+          <div class="m-big">${big}</div>
+          <div class="m-today ${dirClass(d)}">${d >= 0 ? '▲ +' : '▼ −'}${diffText} (${Math.abs(d).toFixed(2)}%) <span class="muted">วันนี้</span></div>
+        </div>
+        ${ser ? sparkline(ser, 110, 40, { neutral: true }) : ''}
+      </div>
+      <div class="m-chg">
+        ${[['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']].map(([k, l]) => { const v = x.chg?.[k] ?? null; return `<span>${l} <b class="${dirClass(v)}">${pctText(v)}</b></span>`; }).join('')}
+      </div>
+      ${sym === 'TH-GOLD' ? '<p class="muted small m-note">ประมาณจาก ราคาทองโลก × ค่าเงินบาท (บาททองคำ 15.244 กรัม, 96.5%) — อาจต่างจากราคาประกาศของสมาคมค้าทองคำเล็กน้อย</p>' : ''}
+    </button>`;
+  }
+  return (html || '<div class="card empty"><p>ยังไม่มีข้อมูลทอง/ค่าเงิน</p></div>') + '<p class="muted small center">แตะการ์ดเพื่อดูกราฟย้อนหลัง (รายวัน / รายสัปดาห์ / รายเดือน) · อัปเดตทุก ~3 ชั่วโมง</p>';
+}
+
+// หน้าดูหุ้น/ทอง/ค่าเงินที่ไม่ได้อยู่ในพอร์ต
+function openSymbolSheet(sym) {
+  const own = D().stocks.find((s) => s.symbol.toUpperCase() === sym.toUpperCase());
+  if (own) return stockSheet(own);
+  const canAdd = !MACRO.includes(sym);
+  openSheet(`
+    <h3>${esc(sym === 'THB=X' ? 'USD/THB' : sym)}</h3>
+    ${chartBox(sym)}
+    ${canAdd ? `<button class="btn primary wide" data-act="sym-add" data-sym="${esc(sym)}">＋ เพิ่ม ${esc(sym)} เข้าพอร์ต</button>` : ''}
+    <div class="sheet-actions one"><button class="btn ghost" data-act="sheet-cancel">ปิด</button></div>`);
+  attachCharts($('#sheet-root'));
 }
 
 // ราคาโหลดเสร็จ → วาดกราฟที่แสดงอยู่ใหม่ (ไม่รบกวนตอนกำลังพิมพ์)
 function refreshPrices() {
   if (!state.user) return;
-  const box = $('#sheet-root .chart-box');
-  if (box) {
-    const s = stockById(box.dataset.sid);
-    if (s) {
-      box.innerHTML = stockChartInner(s);
-      attachCharts(box);
-    }
-  }
+  refreshChartBox();
   if (!document.activeElement?.matches('input, select, textarea') && (state.tab === 'port' || state.tab === 'chart')) render();
+}
+function refreshChartBox() {
+  const box = $('#sheet-root .chart-box');
+  if (!box) return;
+  box.innerHTML = chartBoxInner(box.dataset.sym, box.dataset.sid || null);
+  attachCharts(box);
 }
 
 function renderPort() {
@@ -296,7 +446,7 @@ function renderGroup(g) {
     </div>
     ${g.target > 0 ? `<div class="bar"><i style="width:${Math.min(100, pct).toFixed(2)}%"></i></div>` : ''}
     ${stocks.length ? `
-      <div class="srow shead"><span>หุ้น</span><span>รอบนี้ (บาท)</span><span>ยอดรวม</span><span>เดือนนี้</span></div>
+      <div class="srow shead"><span>หุ้น</span><span>รอบล่าสุด (บาท)</span><span>ยอดซื้อรวม</span><span>เดือนนี้</span></div>
       ${stocks.map(renderStockRow).join('')}
       <button class="btn primary wide save-btn" data-act="save-round" data-id="${g.id}" ${count ? '' : 'disabled'}>${saveLabel(sum, count)}</button>
     ` : '<p class="muted small center">ยังไม่มีหุ้นในกลุ่มนี้</p>'}
@@ -306,7 +456,7 @@ function renderGroup(g) {
 
 // กราฟย่อ 5 ปีในแถวหุ้น + ลูกศรทิศทาง (ไม่ใช้สีอย่างเดียว)
 function rowSpark(s) {
-  const ser = prices.ready() ? prices.series(s.symbol, '5Y') : null;
+  const ser = prices.ready() ? prices.series(s.symbol, 'w', '5Y') : null;
   if (!ser) return '';
   const c = prices.change(ser);
   return `${sparkline(ser)}<i class="sdir ${dirClass(c.pct)}" title="5 ปี ${pctText(c.pct)}">${c.pct >= 0 ? '▲' : '▼'}</i>`;
@@ -319,9 +469,9 @@ function renderStockRow(s) {
   <div class="srow">
     <button class="sname" data-act="stock-open" data-id="${s.id}">
       <span class="sline"><b>${esc(s.symbol)}</b>${rowSpark(s)}</span>
-      <small>${esc(s.description || (s.perRound ? `ต่อรอบ ${fmtShort(s.perRound)} บาท` : 'แตะเพื่อแก้ไข'))}</small>
+      <small>${esc(s.description || 'แตะเพื่อแก้ไข')}</small>
     </button>
-    <input class="amt" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่จะซื้อ ${esc(s.symbol)} รอบนี้">
+    <input class="amt ${b && !hasDraft(s) ? 'done' : ''}" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่ซื้อ ${esc(s.symbol)} รอบล่าสุด / รอบนี้">
     <div class="tot">${fmt(stockTotal(s))}</div>
     <span class="cb ${b ? 'on' : ''}" title="${b ? 'ซื้อแล้วเดือนนี้' : 'ยังไม่ได้ซื้อเดือนนี้'}" aria-label="${b ? 'ซื้อแล้วเดือนนี้' : 'ยังไม่ได้ซื้อเดือนนี้'}">${b ? '✓' : ''}</span>
   </div>`;
@@ -537,9 +687,9 @@ async function deleteGroup(g) {
 }
 
 /* ---------- stocks ---------- */
-function stockSheet(s, gid) {
+function stockSheet(s, gid, prefill = null) {
   const isNew = !s;
-  const v = s || { symbol: '', description: '', perRound: 0, opening: 0, groupId: gid };
+  const v = s || { symbol: '', description: '', opening: 0, groupId: gid, ...(prefill || {}) };
   const groups = groupsSorted();
   let extra = '';
   if (!isNew) {
@@ -561,17 +711,14 @@ function stockSheet(s, gid) {
         <button class="btn danger-ghost small" data-act="stock-del" data-id="${s.id}">🗑 ลบหุ้นนี้</button>
       </div>`;
   }
-  const chartHtml = isNew ? '' : `<div class="chart-box" data-sid="${s.id}">${stockChartInner(s)}</div>`;
+  const chartHtml = isNew ? '' : chartBox(s.symbol, s.id);
   openSheet(`
     <h3>${isNew ? 'เพิ่มหุ้น' : esc(s.symbol)}</h3>
     ${chartHtml}
     <form data-form="stock" data-id="${isNew ? '' : s.id}" class="form" novalidate>
       <label>ชื่อหุ้น (ตัวย่อ)<input name="symbol" value="${esc(v.symbol)}" maxlength="12" autocapitalize="characters" autocorrect="off" spellcheck="false" required placeholder="เช่น TSLA"></label>
       <label>รายละเอียด<input name="description" value="${esc(v.description)}" maxlength="80" placeholder="เช่น รถยนต์ไฟฟ้า"></label>
-      <div class="row2">
-        <label>ราคาที่จะซื้อต่อรอบ (บาท)<input name="perRound" inputmode="decimal" value="${v.perRound || ''}" placeholder="0"></label>
-        <label>ยอดยกมา (บาท)<input name="opening" inputmode="decimal" value="${v.opening || ''}" placeholder="0"></label>
-      </div>
+      <label>ยอดยกมา (บาท)<input name="opening" inputmode="decimal" value="${v.opening || ''}" placeholder="0"></label>
       <p class="muted small">ยอดยกมา = เงินที่ซื้อสะสมไว้แล้วก่อนเริ่มใช้แอป</p>
       <label>กลุ่ม
         <select name="groupId">${groups.map((g) => `<option value="${g.id}" ${g.id === v.groupId ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
@@ -607,8 +754,8 @@ async function deleteStock(s) {
 async function saveRound(gid) {
   const g = groupById(gid);
   const items = stocksOf(gid)
-    .map((s) => ({ s, amt: round2(draftOf(s)) }))
-    .filter((x) => x.amt > 0);
+    .filter(inRound)
+    .map((s) => ({ s, amt: round2(draftOf(s)) }));
   if (!items.length) return;
   const sum = round2(items.reduce((a, x) => a + x.amt, 0));
   const ok = await confirmSheet({
@@ -638,8 +785,8 @@ async function saveRound(gid) {
       if (!state.user || state.user.id !== savedBy) return; // ออกจากระบบ/สลับผู้ใช้ไปแล้ว
       D().purchases = D().purchases.filter((p) => p.roundId !== roundId);
       for (const [k, v] of Object.entries(prevDrafts)) {
-        if (v === undefined) delete D().drafts[k];
-        else D().drafts[k] = v;
+        if (D().drafts[k]) continue; // พิมพ์ตัวเลขใหม่หลังบันทึกแล้ว → เก็บค่าใหม่ไว้
+        if (v !== undefined) D().drafts[k] = v;
       }
       commit();
       render();
@@ -948,18 +1095,39 @@ document.addEventListener('click', async (e) => {
       state.filter = id;
       render();
       break;
+    case 'gran':
     case 'range': {
-      state.range = id;
-      const box = el.closest('.chart-box');
-      if (box) {
-        const s = stockById(box.dataset.sid);
-        if (s) {
-          box.innerHTML = stockChartInner(s);
-          attachCharts(box);
-        }
-      } else {
-        render();
+      if (act === 'gran') state.gran = id;
+      else state.ranges[state.gran] = id;
+      if (el.closest('.chart-box')) refreshChartBox();
+      else render();
+      break;
+    }
+    case 'ctab':
+      state.chartTab = id;
+      render();
+      window.scrollTo(0, 0);
+      break;
+    case 'wbasis':
+      state.watchBasis = id;
+      render();
+      break;
+    case 'watch-reload':
+      state.watch = { status: 'idle', data: null, at: 0 };
+      render();
+      break;
+    case 'sym-open':
+      openSymbolSheet(el.dataset.sym);
+      break;
+    case 'sym-add': {
+      const g = groupsSorted()[0];
+      if (!g) {
+        closeSheet();
+        toast('สร้างกลุ่มในหน้าพอร์ตก่อน แล้วค่อยเพิ่มหุ้น', { ms: 4000 });
+        break;
       }
+      const sym = el.dataset.sym;
+      stockSheet(null, g.id, { symbol: sym, description: prices.info(sym)?.name || '' });
       break;
     }
     case 'user-menu':
@@ -1167,6 +1335,7 @@ document.addEventListener('input', (e) => {
   const s = stockById(inp.dataset.sid);
   if (!s) return;
   setDraft(s.id, inp.value.trim() === '' ? 0 : parseNum(inp.value));
+  inp.classList.remove('done');
   commitSoon();
   const btn = document.querySelector(`.save-btn[data-id="${s.groupId}"]`);
   if (btn) {
@@ -1266,7 +1435,6 @@ document.addEventListener('submit', async (e) => {
       const obj = {
         symbol,
         description: String(fd.get('description') || '').trim(),
-        perRound: parseNum(fd.get('perRound')),
         opening: parseNum(fd.get('opening')),
         groupId: String(fd.get('groupId')),
       };

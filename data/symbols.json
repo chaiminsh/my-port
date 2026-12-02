@@ -1,8 +1,15 @@
-[
-  "TSLA", "AAPL", "NVDA", "GOOGL", "QQQ", "CRWD", "PLTR", "TSM", "IONQ", "ISRG", "NEE", "TER", "SPCX", "AMZN", "ASML",
-  "MSFT", "META", "GOOG", "AVGO", "ORCL", "NFLX", "AMD", "INTC", "ADBE", "CRM", "CSCO", "QCOM", "TXN", "MU", "ARM",
-  "SMCI", "PANW", "SNOW", "NET", "DDOG", "SHOP", "UBER", "ABNB", "COIN", "MSTR", "HOOD", "SOFI", "PYPL", "XYZ",
-  "RKLB", "RGTI", "QBTS", "LLY", "NVO", "UNH", "JNJ", "PFE", "MRNA", "V", "MA", "JPM", "BAC", "GS", "BRK-B",
-  "KO", "PEP", "MCD", "COST", "WMT", "DIS", "NKE", "SBUX", "XOM", "CVX", "BA",
-  "SPY", "VOO", "VTI", "IVV", "QQQM", "SCHD", "VGT", "SMH", "SOXX", "ARKK", "VT", "VXUS", "GLD", "IAU", "TLT", "BND", "DIA", "IWM", "XLK"
-]
+{
+  "note": "รายชื่อที่ GitHub Actions ดึงราคา · owned = หุ้นในพอร์ตที่ใช้อยู่ · watch = แท็บหุ้นน่าสนใจ (แยกหมวด) · macro = ทอง/ค่าเงิน · ใช้ชื่อแบบ Yahoo เช่น BRK-B",
+  "owned": ["TSLA", "AAPL", "NVDA", "GOOGL", "QQQ", "CRWD", "PLTR", "TSM", "IONQ", "ISRG", "NEE", "TER", "SPCX", "AMZN", "ASML"],
+  "watch": [
+    { "cat": "Big Tech", "symbols": ["AAPL", "MSFT", "GOOGL", "AMZN", "META", "NVDA", "TSLA", "NFLX", "ORCL", "ADBE", "CRM"] },
+    { "cat": "AI & เซมิคอนดักเตอร์", "symbols": ["AVGO", "AMD", "TSM", "ASML", "ARM", "MU", "QCOM", "INTC", "TXN", "SMCI", "TER"] },
+    { "cat": "ซอฟต์แวร์ & ไซเบอร์", "symbols": ["PLTR", "CRWD", "PANW", "SNOW", "NET", "DDOG", "SHOP", "UBER", "ABNB"] },
+    { "cat": "อนาคต: อวกาศ / ควอนตัม / หุ่นยนต์", "symbols": ["SPCX", "RKLB", "IONQ", "RGTI", "QBTS", "ISRG"] },
+    { "cat": "การเงิน & คริปโต", "symbols": ["BRK-B", "JPM", "V", "MA", "BAC", "GS", "PYPL", "XYZ", "COIN", "MSTR", "HOOD", "SOFI"] },
+    { "cat": "สุขภาพ", "symbols": ["LLY", "NVO", "UNH", "JNJ", "PFE", "MRNA"] },
+    { "cat": "สินค้าอุปโภค & พลังงาน", "symbols": ["KO", "PEP", "MCD", "COST", "WMT", "DIS", "NKE", "SBUX", "XOM", "CVX", "NEE", "BA"] },
+    { "cat": "ETF ยอดนิยม", "symbols": ["SPY", "VOO", "VTI", "IVV", "QQQ", "QQQM", "SCHD", "VGT", "SMH", "SOXX", "XLK", "ARKK", "VT", "VXUS", "DIA", "IWM", "GLD", "IAU", "TLT", "BND"] }
+  ],
+  "macro": ["GC=F", "THB=X"]
+}

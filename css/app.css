@@ -316,3 +316,30 @@ input[readonly] { opacity: .7; }
 .code-peek { margin: 0 0 10px; }
 .code-peek summary { cursor: pointer; color: var(--accent); font-size: 13.5px; padding: 6px 0; }
 .form textarea { font-size: 16px; } /* >=16px กัน iOS ซูม */
+
+/* ---------- v1.3: รอบล่าสุด / แท็บกราฟ / ทอง & ค่าเงิน ---------- */
+.amt.done { color: var(--muted); border-style: dashed; }
+.ctabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-bottom: 12px; }
+.ctabs button { padding: 8px 4px; border-radius: 9px; font-size: 13.5px; color: var(--muted); font-weight: 600; }
+.ctabs button.on { background: var(--text); color: #111; }
+.seg { display: inline-grid; grid-auto-flow: column; gap: 2px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; margin: 0 0 8px; }
+.seg button { padding: 5px 12px; border-radius: 7px; font-size: 13px; color: var(--muted); }
+.seg button.on { background: var(--chart-line); color: #062033; font-weight: 700; }
+.sheet-actions.one { grid-template-columns: 1fr; }
+.sheet .btn.primary.wide + .sheet-actions { margin-top: 10px; }
+.chart-group.watch { border-top: 1px solid var(--line); }
+.macro { display: block; width: 100%; text-align: left; }
+.macro:active { border-color: var(--accent); }
+.m-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.m-body { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0 8px; }
+.m-big { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.m-today { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.m-today.up { color: var(--up); }
+.m-today.down { color: var(--down); }
+.m-chg { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); }
+.m-chg b.up { color: var(--up); }
+.m-chg b.down { color: var(--down); }
+.m-note { margin: 8px 0 0 !important; }
+
+.spark.flat { color: var(--chart-line); }
+.spark.flat, .sdir.flat { color: var(--muted); }

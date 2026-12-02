@@ -1,6 +1,6 @@
 // sw.js — เก็บไฟล์แอปไว้ในเครื่อง ให้เปิดได้แม้ไม่มีเน็ต
 // เปลี่ยน VERSION ทุกครั้งที่อัปเดตไฟล์แอป → มือถือจะเห็นปุ่ม "อัปเดต"
-const VERSION = 'myport-v1.2.0';
+const VERSION = 'myport-v1.3.0';
 const ASSETS = [
   './',
   './index.html',
@@ -38,7 +38,10 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // ไฟล์ราคา (data/*.json): เอาจากเน็ตก่อน ถ้าไม่มีเน็ตใช้ของเดิมในเครื่อง
+  // หุ้นน่าสนใจ: ต้องมาจากเน็ตเท่านั้น (ไม่เก็บในเครื่อง)
+  if (url.pathname.endsWith('/data/watch.json')) return;
+
+  // ไฟล์ราคา (data/*.json, data/s/*.json): เอาจากเน็ตก่อน ถ้าไม่มีเน็ตใช้ของเดิมในเครื่อง
   if (url.pathname.includes('/data/')) {
     e.respondWith(
       fetch(req)

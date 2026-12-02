@@ -1,16 +1,23 @@
-// prices.js — โหลดราคาหุ้นจาก data/prices.json (ไฟล์บนเว็บของแอปเอง อัปเดตทุกวันทำการโดย GitHub Actions)
+// prices.js — โหลดราคาจากไฟล์บนเว็บของแอปเอง (GitHub Actions อัปเดตให้อัตโนมัติ)
+//   data/prices.json   รายสัปดาห์ 5 ปี + ราคาล่าสุด ของทุกตัว (โหลดตอนเปิดแอป เก็บไว้ใช้ตอนไม่มีเน็ต)
+//   data/s/<SYM>.json  รายวัน ~1 ปี + รายเดือนย้อนหลัง (โหลดเมื่อเลือกดูรายวัน/รายเดือน)
+//   data/watch.json    หุ้นน่าสนใจ (ต้องต่อเน็ต — ไม่ใช้ของเก่าในเครื่อง)
 let data = null;
 let loading = null;
 let loadedAt = 0;
+const detail = new Map(); // sym -> {d, m} | null (ไม่มีไฟล์)
+const detailLoading = new Map();
 
 export function load(force = false) {
-  // โหลดใหม่ถ้าสั่ง หรือโหลดไว้นานเกิน 6 ชั่วโมง
-  if (loading && !force && Date.now() - loadedAt < 6 * 3600 * 1000) return loading;
+  if (loading && !force && Date.now() - loadedAt < 3 * 3600 * 1000) return loading;
   loadedAt = Date.now();
   loading = fetch('./data/prices.json', { cache: 'no-cache' })
     .then((r) => (r.ok ? r.json() : null))
     .then((j) => {
-      if (j && j.symbols) data = j;
+      if (j && j.symbols) {
+        data = j;
+        detail.clear(); // ราคาใหม่มา → ไฟล์รายวัน/รายเดือนต้องโหลดใหม่ด้วย
+      }
       return data;
     })
     .catch(() => data);
@@ -19,27 +26,76 @@ export function load(force = false) {
 
 export const ready = () => !!data;
 export const updatedAt = () => (data ? data.updatedAt : null);
-export const has = (sym) => !!(data && data.symbols[String(sym).toUpperCase()]);
+const key = (sym) => String(sym).toUpperCase();
+export const info = (sym) => (data && data.symbols[key(sym)]) || null;
 
-export const RANGES = [
-  { id: '6M', label: '6 เดือน', days: 183 },
-  { id: '1Y', label: '1 ปี', days: 365 },
-  { id: '3Y', label: '3 ปี', days: 1096 },
-  { id: '5Y', label: '5 ปี', days: null },
-];
+// ความถี่ + ช่วงเวลาที่เลือกได้
+export const GRANS = {
+  d: { label: 'รายวัน', unit: 'ราคาปิดรายวัน', ranges: [['1M', '1 เดือน', 31], ['3M', '3 เดือน', 92], ['6M', '6 เดือน', 183], ['1Y', '1 ปี', 366]] },
+  w: { label: 'รายสัปดาห์', unit: 'ราคาปิดรายสัปดาห์', ranges: [['6M', '6 เดือน', 183], ['1Y', '1 ปี', 366], ['3Y', '3 ปี', 1096], ['5Y', '5 ปี', null]] },
+  m: { label: 'รายเดือน', unit: 'ราคาปิดรายเดือน', ranges: [['3Y', '3 ปี', 1096], ['5Y', '5 ปี', 1827], ['10Y', '10 ปี', 3653], ['MAX', 'ทั้งหมด', null]] },
+};
+export const DEFAULT_RANGE = { d: '3M', w: '5Y', m: '10Y' };
+export const needsDetail = (gran) => gran === 'd' || gran === 'm';
 
-// คืนค่า { cur, name, t:[epochDay], p:[close] } ในช่วงที่เลือก หรือ null ถ้าไม่มีข้อมูล
-export function series(sym, rangeId = '5Y') {
-  const s = data && data.symbols[String(sym).toUpperCase()];
-  if (!s || !s.p || s.p.length < 2) return null;
-  const r = RANGES.find((x) => x.id === rangeId);
+// โหลดไฟล์รายวัน/รายเดือนของหุ้นตัวหนึ่ง (คืน Promise; โหลดซ้ำไม่ได้ยิงซ้ำ)
+export function loadDetail(sym) {
+  const k = key(sym);
+  if (detail.has(k)) return Promise.resolve(detail.get(k));
+  if (detailLoading.has(k)) return detailLoading.get(k);
+  // ไม่มีไฟล์ (404) = 'none' ถาวร · เน็ตหลุด/เซิร์ฟเวอร์ผิดพลาด = 'error' (ลองใหม่ได้เมื่อเน็ตกลับมา)
+  const p = fetch('./data/s/' + encodeURIComponent(k) + '.json')
+    .then(async (r) => {
+      if (r.status === 404) return 'none';
+      if (!r.ok) return 'error';
+      const j = await r.json();
+      return j && j.d && j.m ? j : 'none';
+    })
+    .catch(() => 'error')
+    .then((v) => {
+      detail.set(k, v);
+      detailLoading.delete(k);
+      return typeof v === 'object' ? v : null;
+    });
+  detailLoading.set(k, p);
+  return p;
+}
+export const detailState = (sym) => {
+  const v = detail.get(key(sym));
+  if (v === undefined) return 'loading';
+  return typeof v === 'object' ? 'ok' : v; // 'none' | 'error'
+};
+// เน็ตกลับมา → ล้างสถานะ 'error' ให้โหลดใหม่ได้
+export function clearDetailErrors() {
+  for (const [k, v] of detail) if (v === 'error') detail.delete(k);
+}
+
+function cut(t, p, days) {
   let i0 = 0;
-  if (r && r.days) {
-    const cut = s.t[s.t.length - 1] - r.days;
-    i0 = s.t.findIndex((t) => t >= cut);
-    if (i0 < 0 || i0 > s.t.length - 2) i0 = Math.max(0, s.t.length - 2);
+  if (days) {
+    const c = t[t.length - 1] - days;
+    i0 = t.findIndex((x) => x >= c);
+    if (i0 < 0 || i0 > t.length - 2) i0 = Math.max(0, t.length - 2);
   }
-  return { cur: s.cur || 'USD', name: s.name || '', t: s.t.slice(i0), p: s.p.slice(i0) };
+  return { t: t.slice(i0), p: p.slice(i0) };
+}
+
+// คืนค่า { cur, name, t:[epochDay], p:[close], gran } หรือ null (ยังไม่โหลด/ไม่มีข้อมูล)
+export function series(sym, gran = 'w', rangeId = '5Y') {
+  const s = info(sym);
+  if (!s) return null;
+  const g = GRANS[gran] || GRANS.w;
+  const r = g.ranges.find((x) => x[0] === rangeId) || g.ranges[g.ranges.length - 1];
+  let src;
+  if (gran === 'w') src = s;
+  else {
+    const dd = detail.get(key(sym));
+    if (!dd || typeof dd !== 'object') return null;
+    src = gran === 'd' ? dd.d : dd.m;
+  }
+  if (!src || !src.p || src.p.length < 2) return null;
+  const c = cut(src.t, src.p, r[2]);
+  return { cur: s.cur || 'USD', name: s.name || '', gran, ...c };
 }
 
 export function change(ser) {
@@ -47,4 +103,16 @@ export function change(ser) {
   const first = ser.p[0];
   const last = ser.p[ser.p.length - 1];
   return { first, last, pct: first ? ((last - first) / first) * 100 : 0, high: Math.max(...ser.p), low: Math.min(...ser.p) };
+}
+
+// หุ้นน่าสนใจ — ต้องได้จากเน็ตเท่านั้น
+export async function loadWatch() {
+  if (!navigator.onLine) return { offline: true };
+  try {
+    const r = await fetch('./data/watch.json', { cache: 'no-store' });
+    if (!r.ok) return { offline: false, error: true };
+    return { data: await r.json() };
+  } catch {
+    return { offline: true };
+  }
 }

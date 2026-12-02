@@ -6,10 +6,23 @@ import { change } from './prices.js';
 const DAY = 86400000;
 const thMonthYear = (day) => new Date(day * DAY).toLocaleDateString('th-TH', { month: 'short', year: '2-digit' });
 const thFullDate = (day) => new Date(day * DAY).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
-const money = (n, cur) => (cur === 'USD' ? '$' : '') + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (cur && cur !== 'USD' ? ' ' + cur : '');
+const thDayMonth = (day) => new Date(day * DAY).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+// ราคา: USD → $ · THB → ฿ · อื่นๆ ต่อท้ายด้วยรหัสสกุลเงิน · ตัวเลขใหญ่ (≥10,000) ไม่แสดงทศนิยม
+export const money = (n, cur) => {
+  cur = /^[A-Z]{3}$/.test(cur || '') ? cur : ''; // กันค่าแปลกจากไฟล์ข้อมูล
+  const dec = Math.abs(n) >= 10000 || (cur === 'THB' && Number.isInteger(n)) ? 0 : 2;
+  const num = Number(n).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  if (cur === 'USD') return '$' + num;
+  if (cur === 'THB') return '฿' + num;
+  return num + (cur ? ' ' + cur : '');
+};
 
-export const pctText = (pct) => `${pct >= 0 ? '▲' : '▼'} ${Math.abs(pct).toFixed(1)}%`;
-export const dirClass = (pct) => (pct >= 0 ? 'up' : 'down');
+export const pctText = (pct) => {
+  if (pct == null || !Number.isFinite(Number(pct))) return '—'; // ประวัติไม่ถึงช่วงนั้น
+  const a = Math.abs(pct);
+  return `${pct >= 0 ? '▲' : '▼'} ${a >= 1000 ? (a / 1000).toFixed(1) + 'k' : a.toFixed(1)}%`;
+};
+export const dirClass = (pct) => (pct == null ? 'flat' : pct >= 0 ? 'up' : 'down');
 
 function scale(ser, w, h, padTop = 0, padBottom = 0) {
   const lo = Math.min(...ser.p);
@@ -23,14 +36,15 @@ function scale(ser, w, h, padTop = 0, padBottom = 0) {
 }
 
 // กราฟย่อ: เส้นสีตามทิศทาง (ขึ้น/ลง) + จุดปลาย — มีลูกศร ▲▼ คู่กันเสมอ (ไม่ใช้สีอย่างเดียว)
-export function sparkline(ser, w = 46, h = 16) {
+// neutral = สีกลาง (ใช้เมื่อกราฟย่อเป็นคนละช่วงกับตัวเลข % ข้างๆ)
+export function sparkline(ser, w = 46, h = 16, { neutral = false } = {}) {
   if (!ser) return '';
   const c = change(ser);
   const { x, y } = scale(ser, w - 3, h, 2, 2);
   const pts = ser.t.map((t, i) => `${x(t).toFixed(1)},${y(ser.p[i]).toFixed(1)}`).join(' ');
   const lx = x(ser.t[ser.t.length - 1]);
   const ly = y(ser.p[ser.p.length - 1]);
-  return `<svg class="spark ${dirClass(c.pct)}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="1.8" fill="currentColor"/></svg>`;
+  return `<svg class="spark ${neutral ? 'flat' : dirClass(c.pct)}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="1.8" fill="currentColor"/></svg>`;
 }
 
 // ค่าแกน y แบบตัวเลขกลมๆ
@@ -48,7 +62,11 @@ const registry = new Map();
 let seq = 0;
 
 // กราฟเต็ม — คืน HTML; เรียก attachCharts(root) หลังใส่ลง DOM เพื่อเปิด crosshair
-export function lineChart(ser, { purchaseDays = [] } = {}) {
+export function lineChart(ser, { purchaseDays = [], unit = 'ราคาปิด' } = {}) {
+  const buyLabel = ser.gran === 'd' ? 'วันที่ซื้อ' : ser.gran === 'm' ? 'เดือนที่ซื้อ' : 'สัปดาห์ที่ซื้อ';
+  const span = ser.t[ser.t.length - 1] - ser.t[0];
+  const axisDate = span < 200 ? thDayMonth : thMonthYear; // ช่วงสั้น → แสดงวัน+เดือน
+  const tipDate = ser.gran === 'm' ? thMonthYear : thFullDate; // รายเดือน → แสดงเดือน+ปี
   const W = 340;
   const H = 180;
   const padR = 44;
@@ -60,36 +78,41 @@ export function lineChart(ser, { purchaseDays = [] } = {}) {
   const ticks = niceTicks(lo0, hi0, 4);
   const lo = Math.min(lo0, ticks[0] ?? lo0);
   const hi = Math.max(hi0, ticks[ticks.length - 1] ?? hi0);
-  const span = hi - lo || 1;
+  const ySpan = hi - lo || 1;
   const t0 = ser.t[0];
   const tSpan = ser.t[ser.t.length - 1] - t0 || 1;
   const x = (t) => ((t - t0) / tSpan) * plotW;
-  const y = (p) => padT + (1 - (p - lo) / span) * (H - padT - padB);
+  const y = (p) => padT + (1 - (p - lo) / ySpan) * (H - padT - padB);
 
   const pts = ser.t.map((t, i) => [x(t), y(ser.p[i])]);
   const line = pts.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(' ');
   const area = `M0,${H - padB} L${line.split(' ').join(' L')} L${plotW},${H - padB} Z`;
 
   const grid = ticks
-    .map((v) => `<line x1="0" x2="${plotW}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="grid"/><text x="${W - 2}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="axis">${v.toLocaleString('en-US')}</text>`)
+    .map((v) => `<line x1="0" x2="${plotW}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="grid"/><text x="${W - 2}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="axis">${v >= 10000 ? Math.round(v / 1000).toLocaleString('en-US') + 'k' : v.toLocaleString('en-US')}</text>`)
     .join('');
   const xIdx = [0, Math.floor((ser.t.length - 1) / 2), ser.t.length - 1];
   const xLabels = xIdx
-    .map((i, k) => `<text x="${x(ser.t[i]).toFixed(1)}" y="${H - 6}" text-anchor="${k === 0 ? 'start' : k === 2 ? 'end' : 'middle'}" class="axis">${thMonthYear(ser.t[i])}</text>`)
+    .map((i, k) => `<text x="${x(ser.t[i]).toFixed(1)}" y="${H - 6}" text-anchor="${k === 0 ? 'start' : k === 2 ? 'end' : 'middle'}" class="axis">${axisDate(ser.t[i])}</text>`)
     .join('');
 
   // จุดที่ซื้อ: วางบนสัปดาห์ที่ใกล้ที่สุดในช่วงกราฟ
   const marks = [];
+  const mKey = (day) => { const dt = new Date(day * DAY); return dt.getUTCFullYear() * 12 + dt.getUTCMonth(); };
   for (const d of purchaseDays) {
-    if (d < ser.t[0] - 3 || d > ser.t[ser.t.length - 1] + 7) continue;
-    let best = 0;
-    for (let i = 1; i < ser.t.length; i++) if (Math.abs(ser.t[i] - d) < Math.abs(ser.t[best] - d)) best = i;
-    if (!marks.includes(best)) marks.push(best);
+    let best = -1;
+    if (ser.gran === 'm') {
+      best = ser.t.findIndex((t) => mKey(t) === mKey(d)); // รายเดือน: จับคู่เดือนเดียวกัน
+    } else if (d >= ser.t[0] - 3 && d <= ser.t[ser.t.length - 1] + 7) {
+      best = 0;
+      for (let i = 1; i < ser.t.length; i++) if (Math.abs(ser.t[i] - d) < Math.abs(ser.t[best] - d)) best = i;
+    }
+    if (best >= 0 && !marks.includes(best)) marks.push(best);
   }
   const markSvg = marks.map((i) => `<circle cx="${pts[i][0].toFixed(1)}" cy="${pts[i][1].toFixed(1)}" r="4.5" class="buy-dot"/>`).join('');
 
   const id = 'ch' + ++seq;
-  registry.set(id, { ser, pts, W, H, plotW, padT, padB });
+  registry.set(id, { ser, pts, W, H, plotW, padT, padB, tipDate });
   const c = change(ser);
   return `
   <div class="chart" data-chart="${id}">
@@ -107,8 +130,8 @@ export function lineChart(ser, { purchaseDays = [] } = {}) {
     <div class="tip" hidden></div>
   </div>
   <div class="chart-legend">
-    <span><i class="lg-line"></i>ราคาปิดรายสัปดาห์ (${ser.cur})</span>
-    ${marks.length ? '<span><i class="lg-dot"></i>สัปดาห์ที่ซื้อ</span>' : ''}
+    <span><i class="lg-line"></i>${unit}${/^[A-Z]{3}$/.test(ser.cur || '') ? ` (${ser.cur})` : ''}</span>
+    ${marks.length ? `<span><i class="lg-dot"></i>${buyLabel}</span>` : ''}
   </div>
   <div class="chart-stats">
     <div><small>เริ่ม</small><b>${money(c.first, ser.cur)}</b></div>
@@ -142,7 +165,7 @@ export function attachCharts(root = document) {
       dot.setAttribute('cx', px);
       dot.setAttribute('cy', py);
       dot.setAttribute('visibility', 'visible');
-      tip.innerHTML = `<small>${thFullDate(info.ser.t[best])}</small><b>${money(info.ser.p[best], info.ser.cur)}</b>`;
+      tip.innerHTML = `<small>${info.tipDate(info.ser.t[best])}</small><b>${money(info.ser.p[best], info.ser.cur)}</b>`;
       tip.hidden = false;
       const left = (px / info.W) * r.width;
       tip.style.left = Math.min(Math.max(left, 50), r.width - 50) + 'px';

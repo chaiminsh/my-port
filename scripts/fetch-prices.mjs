@@ -1,17 +1,39 @@
-// ดึงราคาปิดรายสัปดาห์ย้อนหลัง 5 ปี ของหุ้นใน data/symbols.json → data/prices.json
-// รันโดย GitHub Actions ทุกวันทำการ (หรือรันเองได้: node scripts/fetch-prices.mjs)
-// ไม่ต้องใช้ API key · ถ้าดึงตัวไหนไม่ได้ จะเก็บข้อมูลเดิมของตัวนั้นไว้
-import { readFile, writeFile } from 'node:fs/promises';
+// ดึงราคาหุ้น / ทอง / ค่าเงิน จาก Yahoo Finance (ไม่ต้องใช้ API key) แล้วเขียนไฟล์ข้อมูลให้แอป
+// รันโดย GitHub Actions (หรือรันเอง: node scripts/fetch-prices.mjs)
+//
+// ไฟล์ที่ได้:
+//   data/prices.json   ราคาปิดรายสัปดาห์ 5 ปี + ราคาล่าสุด/ปิดวันก่อน ของทุกตัว (ใช้กับกราฟย่อ/กราฟรายสัปดาห์)
+//   data/s/<SYM>.json  รายวัน ~1 ปี + รายเดือนย้อนหลังสูงสุด 30 ปี (โหลดเมื่อเปิดกราฟรายวัน/รายเดือน)
+//   data/watch.json    สรุปหุ้นน่าสนใจแยกหมวด (แท็บ "หุ้นน่าสนใจ" — แสดงเฉพาะตอนต่อเน็ต)
+// ทองไทย (TH-GOLD) = ทองโลก (USD/ออนซ์) × USD/THB × 0.472954 (บาททองคำ 15.244 กรัม, 96.5%) — เป็นค่าประมาณ
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SYMBOLS_FILE = path.join(root, 'data', 'symbols.json');
-const OUT_FILE = path.join(root, 'data', 'prices.json');
+const DATA = path.join(root, 'data');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const r2 = (n) => Math.round(n * 100) / 100;
+const GOLD_BAHT_FACTOR = (15.244 / 31.1034768) * 0.965; // ≈ 0.472954
+const NAMES = { 'GC=F': 'ทองคำโลก (USD/ออนซ์)', 'THB=X': 'ดอลลาร์สหรัฐ (USD/THB)', 'TH-GOLD': 'ทองคำแท่งไทย 96.5% (ประมาณ)' };
 
-async function fetchSymbol(sym) {
-  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=5y&interval=1wk&includePrePost=false`;
+// วันที่ของแท่งราคา ตามเวลาของตลาดนั้น (ไม่ใช่ UTC) — เช่น USD/THB เปิดแท่ง 00:00 เวลาลอนดอน
+// ซึ่งช่วงหน้าร้อนคือ 23:00 UTC ของวันก่อน → ถ้าใช้ UTC วันที่จะเลื่อนไป 1 วัน
+function dayInZone(timeZone) {
+  let fmt;
+  try {
+    fmt = new Intl.DateTimeFormat('en-CA', { timeZone: timeZone || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' });
+  } catch {
+    fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' });
+  }
+  return (sec) => {
+    const [y, m, d] = fmt.format(new Date(sec * 1000)).split('-').map(Number);
+    return Date.UTC(y, m - 1, d) / 86400000;
+  };
+}
+
+async function chart(sym, range, interval) {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}?range=${range}&interval=${interval}&includePrePost=false`;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
       const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (my-port price updater)' } });
@@ -19,24 +41,16 @@ async function fetchSymbol(sym) {
       const json = await res.json();
       const r = json?.chart?.result?.[0];
       if (!r) throw new Error(json?.chart?.error?.description || 'no result');
+      if (interval === '1mo' && r.meta?.dataGranularity && r.meta.dataGranularity !== '1mo') throw new Error('granularity ' + r.meta.dataGranularity);
       const ts = r.timestamp || [];
       const closes = r.indicators?.quote?.[0]?.close || [];
-      const t = [];
-      const p = [];
+      const toDay = dayInZone(r.meta?.exchangeTimezoneName);
+      const pts = [];
       for (let i = 0; i < ts.length; i++) {
         const c = closes[i];
-        if (c == null || !Number.isFinite(c)) continue;
-        t.push(Math.floor(ts[i] / 86400)); // วัน (epoch days) — ประหยัดขนาดไฟล์
-        p.push(Math.round(c * 100) / 100);
+        if (c != null && Number.isFinite(c)) pts.push([toDay(ts[i]), r2(c)]);
       }
-      if (p.length < 2) throw new Error('not enough data');
-      const m = r.meta || {};
-      // จุดสุดท้าย = ราคาล่าสุด
-      if (Number.isFinite(m.regularMarketPrice) && Number.isFinite(m.regularMarketTime)) {
-        t[t.length - 1] = Math.floor(m.regularMarketTime / 86400);
-        p[p.length - 1] = Math.round(m.regularMarketPrice * 100) / 100;
-      }
-      return { cur: m.currency || 'USD', name: m.shortName || m.longName || '', t, p };
+      return { meta: r.meta || {}, pts };
     } catch (e) {
       if (attempt === 3) throw e;
       await sleep(1500 * attempt);
@@ -44,30 +58,162 @@ async function fetchSymbol(sym) {
   }
 }
 
-const symbols = [...new Set(JSON.parse(await readFile(SYMBOLS_FILE, 'utf8')).map((s) => String(s).trim().toUpperCase()).filter(Boolean))];
+// เก็บจุดสุดท้ายของแต่ละกลุ่ม (วัน / สัปดาห์ / เดือน)
+function lastPer(pts, keyFn) {
+  const out = [];
+  for (const p of pts) {
+    if (out.length && keyFn(out[out.length - 1][0]) === keyFn(p[0])) out[out.length - 1] = p;
+    else out.push(p);
+  }
+  return out;
+}
+const dayKey = (d) => d;
+const weekKey = (d) => Math.floor((d + 3) / 7); // สัปดาห์เริ่มวันจันทร์ (epoch day 0 = พฤหัส)
+const monthKey = (d) => {
+  const dt = new Date(d * 86400000);
+  return dt.getUTCFullYear() * 12 + dt.getUTCMonth();
+};
+const toTP = (pts) => ({ t: pts.map((p) => p[0]), p: pts.map((p) => p[1]) });
+
+// ค่าเมื่อ ~N วันก่อน (จุดล่าสุดที่ไม่ใหม่กว่านั้น)
+function valueDaysAgo(daily, days) {
+  const target = daily[daily.length - 1][0] - days;
+  let v = null;
+  for (const [t, p] of daily) {
+    if (t <= target) v = p;
+    else break;
+  }
+  return v; // null = ประวัติไม่ถึง (เช่น หุ้นเพิ่งเข้าตลาด)
+}
+const pct = (a, b) => (b == null ? null : b ? r2(((a - b) / b) * 100) : 0);
+
+function build(sym, dailyRaw, monthlyRaw, meta) {
+  const daily = lastPer(dailyRaw, dayKey);
+  if (daily.length < 2) throw new Error('not enough data');
+  const weekly = lastPer(daily, weekKey);
+  const monthly = lastPer(monthlyRaw, monthKey).slice(-360);
+  const last = daily[daily.length - 1][1];
+  const prev = daily[daily.length - 2][1];
+  return {
+    cur: /^[A-Z]{3}$/.test(meta.currency || '') ? meta.currency : 'USD',
+    name: NAMES[sym] || meta.shortName || meta.longName || '',
+    q: { last, prev, at: Number.isFinite(meta.regularMarketTime) ? meta.regularMarketTime : daily[daily.length - 1][0] * 86400 },
+    chg: { d: pct(last, prev), m: pct(last, valueDaysAgo(daily, 30)), y: pct(last, valueDaysAgo(daily, 365)), y5: pct(last, valueDaysAgo(daily, 1820)) },
+    daily,
+    weekly,
+    monthly,
+  };
+}
+
+// ทองไทย: จับคู่ราคาทองโลกกับค่าเงินของวัน/เดือนเดียวกัน (ถ้าไม่มี ใช้ค่าล่าสุดก่อนหน้า)
+function combine(a, b, keyFn = null) {
+  const out = [];
+  let j = 0;
+  let bv = null;
+  for (const [t, av] of a) {
+    while (j < b.length && (keyFn ? keyFn(b[j][0]) <= keyFn(t) : b[j][0] <= t)) bv = b[j++][1];
+    if (bv != null) out.push([t, Math.round(av * bv * GOLD_BAHT_FACTOR)]);
+  }
+  return out;
+}
+
+const cfg = JSON.parse(await readFile(path.join(DATA, 'symbols.json'), 'utf8'));
+const norm = (s) => String(s).trim().toUpperCase();
+const watchSyms = cfg.watch.flatMap((c) => c.symbols);
+const symbols = [...new Set([...cfg.owned, ...watchSyms, ...cfg.macro].map(norm).filter(Boolean))];
+
+// ไฟล์ที่ไม่เก็บใน git (s/*.json, watch.json) → ถ้าดึงไม่ได้ ใช้ของเดิมจากเว็บที่ขึ้นอยู่แล้ว
+const LIVE = (process.env.PAGES_URL || '').replace(/\/$/, '');
+async function fromLive(rel) {
+  if (!LIVE) return null;
+  try {
+    const r = await fetch(LIVE + '/' + rel, { headers: { 'Cache-Control': 'no-cache' } });
+    return r.ok ? await r.text() : null;
+  } catch {
+    return null;
+  }
+}
+async function restoreDetail(sym) {
+  const t = await fromLive('data/s/' + encodeURIComponent(sym) + '.json');
+  if (t) await writeFile(path.join(DATA, 's', sym + '.json'), t);
+  return !!t;
+}
+
 let previous = {};
 try {
-  previous = JSON.parse(await readFile(OUT_FILE, 'utf8')).symbols || {};
+  previous = JSON.parse(await readFile(path.join(DATA, 'prices.json'), 'utf8')).symbols || {};
 } catch { /* ไม่มีไฟล์เดิม */ }
 
-const out = {};
+await mkdir(path.join(DATA, 's'), { recursive: true });
+const built = {};
 const failed = [];
 for (const sym of symbols) {
   try {
-    out[sym] = await fetchSymbol(sym);
+    const d = await chart(sym, '5y', '1d');
+    await sleep(150);
+    const m = await chart(sym, '30y', '1mo'); // range=max จะได้รายไตรมาส จึงขอ 30 ปีแทน
+    built[sym] = build(sym, d.pts, m.pts, d.meta);
     process.stdout.write('.');
   } catch (e) {
     failed.push(`${sym} (${e.message})`);
-    if (previous[sym]) out[sym] = previous[sym];
     process.stdout.write('x');
   }
-  await sleep(250);
+  await sleep(150);
 }
+
+// ทองไทยโดยประมาณ
+if (built['GC=F'] && built['THB=X']) {
+  const g = built['GC=F'];
+  const fx = built['THB=X'];
+  const daily = combine(g.daily, fx.daily);
+  const monthly = combine(g.monthly, fx.monthly, monthKey);
+  const t = build('TH-GOLD', daily, monthly, { currency: 'THB', regularMarketTime: g.q.at });
+  t.q.last = Math.round(g.q.last * fx.q.last * GOLD_BAHT_FACTOR);
+  t.q.prev = Math.round(g.q.prev * fx.q.prev * GOLD_BAHT_FACTOR);
+  t.chg.d = pct(t.q.last, t.q.prev);
+  built['TH-GOLD'] = t;
+}
+
 console.log(`\nok ${symbols.length - failed.length}/${symbols.length}`);
 if (failed.length) console.log('failed: ' + failed.join(', '));
-if (failed.length === symbols.length) {
-  console.error('ดึงราคาไม่ได้เลย — ไม่เขียนทับไฟล์เดิม');
+if (!Object.keys(built).length) {
+  console.error('ดึงราคาไม่ได้เลย — ไม่เขียนทับ prices.json · กู้ s/*.json และ watch.json จากเว็บเดิม');
+  for (const sym of [...symbols, 'TH-GOLD']) await restoreDetail(sym);
+  const w = await fromLive('data/watch.json');
+  if (w) await writeFile(path.join(DATA, 'watch.json'), w);
   process.exit(1);
 }
-await writeFile(OUT_FILE, JSON.stringify({ updatedAt: new Date().toISOString(), interval: '1wk', symbols: out }));
-console.log('wrote', OUT_FILE);
+
+const updatedAt = new Date().toISOString();
+const out = {};
+for (const sym of [...symbols, 'TH-GOLD']) {
+  const b = built[sym];
+  if (b) {
+    const w = toTP(b.weekly);
+    out[sym] = { cur: b.cur, name: b.name, t: w.t, p: w.p, q: b.q, chg: b.chg };
+    const yearAgo = b.daily[b.daily.length - 1][0] - 400;
+    await writeFile(path.join(DATA, 's', sym + '.json'), JSON.stringify({ d: toTP(b.daily.filter((p) => p[0] >= yearAgo)), m: toTP(b.monthly) }));
+  } else {
+    if (previous[sym]) out[sym] = previous[sym]; // ดึงไม่ได้รอบนี้ → ใช้ของเดิม
+    await restoreDetail(sym);
+  }
+}
+await writeFile(path.join(DATA, 'prices.json'), JSON.stringify({ updatedAt, interval: '1wk', symbols: out }));
+
+let prevWatch = {};
+try {
+  for (const c of JSON.parse((await fromLive('data/watch.json')) || '{}').cats || []) for (const it of c.items || []) prevWatch[it.s] = it;
+} catch { /* ไม่มีของเดิม */ }
+const watch = {
+  updatedAt,
+  cats: cfg.watch.map((c) => ({
+    cat: c.cat,
+    items: c.symbols.map(norm).filter((s) => built[s] || prevWatch[s]).map((s) => {
+      const b = built[s];
+      if (!b) return prevWatch[s];
+      return { s, name: b.name, cur: b.cur, last: b.q.last, prev: b.q.prev, chg: b.chg, sp: b.weekly.slice(-53).map((p) => p[1]) };
+    }),
+  })),
+};
+await writeFile(path.join(DATA, 'watch.json'), JSON.stringify(watch));
+console.log('wrote prices.json, watch.json, s/*.json');
