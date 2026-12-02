@@ -343,3 +343,8 @@ input[readonly] { opacity: .7; }
 
 .spark.flat { color: var(--chart-line); }
 .spark.flat, .sdir.flat { color: var(--muted); }
+
+/* v1.5: ช่วงเวลาในการ์ดทอง/ค่าเงิน */
+.m-spark { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.m-spark small { font-size: 10.5px; }
+.m-chg span.sel { color: var(--text); background: var(--panel2); border-radius: 6px; padding: 1px 6px; }

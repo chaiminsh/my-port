@@ -4,7 +4,7 @@ import * as auth from './auth.js';
 import * as prices from './prices.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -18,6 +18,7 @@ const state = {
   chartTab: 'mine',
   watch: { status: 'idle', data: null, at: 0 },
   watchBasis: 'd',
+  period: '1D', // ช่วงในแท็บหุ้นของฉัน / ทอง & ค่าเงิน (ค่าเริ่มต้น = วันนี้)
   persisted: false,
   installPrompt: null,
 };
@@ -240,32 +241,76 @@ function renderCharts() {
   return head + body;
 }
 
+// ปุ่มช่วงเวลาแถวเดียว (หุ้นของฉัน / ทอง & ค่าเงิน): id, ป้าย, ความถี่, ช่วง, คีย์ % สำเร็จรูปใน prices.json (ใช้ตอนยังไม่มีกราฟ/ออฟไลน์)
+const PERIODS = [
+  ['1D', 'วันนี้', 'd', '1D', 'd'],
+  ['1W', '1 สัปดาห์', 'd', '1W', 'w'],
+  ['1M', '1 เดือน', 'd', '1M', 'm'],
+  ['3M', '3 เดือน', 'd', '3M', null],
+  ['1Y', '1 ปี', 'w', '1Y', 'y'],
+  ['5Y', '5 ปี', 'w', '5Y', 'y5'],
+];
+const curPeriod = () => PERIODS.find((p) => p[0] === state.period) || PERIODS[0];
+const periodChips = () => `
+  <div class="range-chips" role="group" aria-label="ช่วงเวลา">
+    ${PERIODS.map((p) => `<button class="chip ${state.period === p[0] ? 'on' : ''}" data-act="period" data-id="${p[0]}">${p[1]}</button>`).join('')}
+  </div>`;
+// กราฟของช่วงที่เลือก (null = ยังไม่โหลด/ไม่มี)
+function periodSeries(sym) {
+  if (!prices.ready()) return null;
+  const [, , gran, range] = curPeriod();
+  return prices.series(sym, gran, range);
+}
+// โหลดไฟล์รายวันของทุกตัวพร้อมกัน แล้ววาดใหม่ครั้งเดียว
+function loadForPeriod(symbols) {
+  const gran = curPeriod()[2];
+  if (!prices.ready() || !prices.needsDetail(gran)) return;
+  const need = [...new Set(symbols)].filter((sym) => prices.info(sym) && prices.detailState(sym) === 'loading');
+  if (need.length) Promise.all(need.map((sym) => prices.loadDetail(sym))).then(refreshPrices);
+}
+// % ของช่วงที่เลือก: ใช้ค่าสำเร็จรูปจากราคาปิดรายวันก่อน (ตรงกับ "วันนี้" ทุกที่ในแอป และดูได้แม้ออฟไลน์)
+// ช่วงที่ไม่มีค่าสำเร็จรูป (3 เดือน) → คำนวณจากกราฟ
+function periodChange(sym, ser) {
+  const k = curPeriod()[4];
+  const v = k ? prices.info(sym)?.chg?.[k] : undefined;
+  if (v != null) return v;
+  return ser ? prices.change(ser).pct : null;
+}
+// เปิดกราฟเต็มจากแท็บนี้ → ใช้ความถี่/ช่วงเดียวกับที่เลือกไว้
+function syncChartToPeriod() {
+  const [, , gran, range] = curPeriod();
+  state.gran = gran;
+  state.ranges[gran] = range;
+}
+
 function renderMine() {
   const groups = groupsSorted();
   if (!groups.length) return `<div class="card empty"><div class="empty-ic">📊</div><h3>ยังไม่มีหุ้น</h3><p>เพิ่มกลุ่มและหุ้นในหน้าพอร์ตก่อน หรือดูแท็บ "หุ้นน่าสนใจ"</p></div>`;
-  ensureDetail(D().stocks.map((s) => s.symbol));
-  const rangeLabel = prices.GRANS[state.gran].ranges.find((r) => r[0] === curRange())?.[1] || '';
-  let html = `${chartControls()}${priceNote()}`;
+  const label = curPeriod()[1];
+  loadForPeriod(D().stocks.map((s) => s.symbol));
+  let html = `${periodChips()}${priceNote()}`;
   for (const g of groups) {
     const stocks = stocksOf(g.id);
     if (!stocks.length) continue;
     html += `
     <section class="card chart-group" style="--gc:${esc(g.color)}">
-      <div class="cg-head"><i class="dot"></i><b>${esc(g.name)}</b><span class="muted small">เปลี่ยนแปลง ${esc(rangeLabel)}</span></div>
+      <div class="cg-head"><i class="dot"></i><b>${esc(g.name)}</b><span class="muted small">เปลี่ยนแปลง ${esc(label)}</span></div>
       ${stocks.map((s) => {
-        const ser = prices.ready() ? prices.series(s.symbol, state.gran, curRange()) : null;
-        const c = ser ? prices.change(ser) : null;
-        const loadingDetail = !ser && prices.ready() && prices.info(s.symbol) && prices.needsDetail(state.gran) && prices.detailState(s.symbol) === 'loading';
+        const info = prices.info(s.symbol);
+        const ser = periodSeries(s.symbol);
+        const v = info ? periodChange(s.symbol, ser) : null;
+        const last = ser ? ser.p[ser.p.length - 1] : info?.q?.last;
+        const loading = !ser && info && prices.needsDetail(curPeriod()[2]) && prices.detailState(s.symbol) === 'loading';
         return `
         <button class="cg-row" data-act="stock-open" data-id="${s.id}">
-          <span class="cg-name"><b>${esc(s.symbol)}</b><small>${esc(s.description || ser?.name || '')}</small></span>
-          <span class="cg-spark">${ser ? sparkline(ser, 96, 30) : `<small class="muted">${loadingDetail ? 'กำลังโหลด…' : 'ไม่มีข้อมูล'}</small>`}</span>
-          <span class="cg-val">${c ? `<b class="${dirClass(c.pct)}">${pctText(c.pct)}</b><small>${money(c.last, ser.cur)}</small>` : ''}</span>
+          <span class="cg-name"><b>${esc(s.symbol)}</b><small>${esc(s.description || info?.name || '')}</small></span>
+          <span class="cg-spark">${ser ? sparkline(ser, 96, 30) : `<small class="muted">${!info ? 'ไม่มีข้อมูล' : loading ? 'กำลังโหลด…' : ''}</small>`}</span>
+          <span class="cg-val">${info ? `<b class="${dirClass(v)}">${pctText(v)}</b><small>${last != null ? money(last, info.cur) : ''}</small>` : ''}</span>
         </button>`;
       }).join('')}
     </section>`;
   }
-  return html + '<p class="muted small center">แตะที่หุ้นเพื่อดูกราฟเต็ม เลื่อนนิ้วบนกราฟเพื่อดูราคาแต่ละจุด</p>';
+  return html + '<p class="muted small center">แตะที่หุ้นเพื่อดูกราฟเต็ม (เลือกรายวัน / รายสัปดาห์ / รายเดือน ได้ในนั้น)</p>';
 }
 
 // หุ้นน่าสนใจ — โหลดจากเน็ตทุกครั้งที่เปิด (เก็บไว้ 10 นาที) ไม่มีเน็ต = ไม่แสดง
@@ -331,32 +376,40 @@ function renderWatch() {
 // ทอง & ค่าเงิน — ใช้ราคาที่เก็บในเครื่องได้ (บอกเวลาข้อมูลเสมอ)
 function renderMacro() {
   if (!prices.ready()) return '<div class="card empty"><div class="empty-ic">⏳</div><p>กำลังโหลดราคา… (ต้องมีเน็ตครั้งแรก)</p></div>';
-  let html = '';
+  const [pid, plabel] = curPeriod();
+  loadForPeriod(MACRO);
+  let html = periodChips();
   for (const sym of MACRO) {
     const x = prices.info(sym);
     if (!x || !x.q) continue;
     const diff = x.q.last - x.q.prev;
-    const d = Number(x.chg?.d ?? 0);
-    const ser = prices.series(sym, 'w', '1Y');
+    const d = x.chg?.d ?? null;
+    const ser = periodSeries(sym);
+    const pv = periodChange(sym, ser);
     const big = sym === 'THB=X' ? `1 USD = ${x.q.last.toFixed(2)} บาท` : money(x.q.last, x.cur);
     const diffText = sym === 'THB=X' ? Math.abs(diff).toFixed(2) + ' บาท' : money(Math.abs(diff), x.cur);
+    // แถวล่าง: วันนี้ / 1 สัปดาห์ / 1 เดือน / 1 ปี / 5 ปี — ช่วงที่เลือกอยู่จะถูกเน้น
+    const chgRow = PERIODS.filter((p) => p[4] || p[0] === pid)
+      .map((p) => {
+        const v = p[0] === pid ? pv : x.chg?.[p[4]] ?? null;
+        return `<span class="${p[0] === pid ? 'sel' : ''}">${p[1]} <b class="${dirClass(v)}">${pctText(v)}</b></span>`;
+      })
+      .join('');
     html += `
     <button class="card macro" data-act="sym-open" data-sym="${esc(sym)}">
       <div class="m-head"><b>${esc(x.name || sym)}</b><span class="muted small">${esc(thDateTime(x.q.at * 1000))}</span></div>
       <div class="m-body">
         <div>
           <div class="m-big">${big}</div>
-          <div class="m-today ${dirClass(d)}">${d >= 0 ? '▲ +' : '▼ −'}${diffText} (${Math.abs(d).toFixed(2)}%) <span class="muted">วันนี้</span></div>
+          <div class="m-today ${dirClass(d)}">${d == null ? '' : d >= 0 ? '▲ +' : '▼ −'}${diffText} (${d == null ? '—' : Math.abs(d).toFixed(2) + '%'}) <span class="muted">วันนี้</span></div>
         </div>
-        ${ser ? sparkline(ser, 110, 40, { neutral: true }) : ''}
+        <div class="m-spark">${ser ? sparkline(ser, 110, 40) : ''}<small class="muted">${esc(plabel)}</small></div>
       </div>
-      <div class="m-chg">
-        ${[['w', '1 สัปดาห์'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']].map(([k, l]) => { const v = x.chg?.[k] ?? null; return `<span>${l} <b class="${dirClass(v)}">${pctText(v)}</b></span>`; }).join('')}
-      </div>
+      <div class="m-chg">${chgRow}</div>
       ${sym === 'TH-GOLD' ? '<p class="muted small m-note">ประมาณจาก ราคาทองโลก × ค่าเงินบาท (บาททองคำ 15.244 กรัม, 96.5%) — อาจต่างจากราคาประกาศของสมาคมค้าทองคำเล็กน้อย</p>' : ''}
     </button>`;
   }
-  return (html || '<div class="card empty"><p>ยังไม่มีข้อมูลทอง/ค่าเงิน</p></div>') + '<p class="muted small center">แตะการ์ดเพื่อดูกราฟย้อนหลัง (รายวัน / รายสัปดาห์ / รายเดือน) · อัปเดตทุก ~3 ชั่วโมง</p>';
+  return html + '<p class="muted small center">แตะการ์ดเพื่อดูกราฟเต็ม (รายวัน / รายสัปดาห์ / รายเดือน) · อัปเดตทุก ~3 ชั่วโมง</p>';
 }
 
 // หน้าดูหุ้น/ทอง/ค่าเงินที่ไม่ได้อยู่ในพอร์ต
@@ -1108,6 +1161,10 @@ document.addEventListener('click', async (e) => {
       render();
       window.scrollTo(0, 0);
       break;
+    case 'period':
+      state.period = id;
+      render();
+      break;
     case 'wbasis':
       state.watchBasis = id;
       render();
@@ -1117,6 +1174,7 @@ document.addEventListener('click', async (e) => {
       render();
       break;
     case 'sym-open':
+      if (state.tab === 'chart' && state.chartTab === 'macro') syncChartToPeriod();
       openSymbolSheet(el.dataset.sym);
       break;
     case 'sym-add': {
@@ -1179,6 +1237,7 @@ document.addEventListener('click', async (e) => {
       stockSheet(null, id);
       break;
     case 'stock-open': {
+      if (state.tab === 'chart' && state.chartTab === 'mine') syncChartToPeriod();
       const s = stockById(id);
       if (s) stockSheet(s);
       break;
