@@ -4,7 +4,7 @@ import * as auth from './auth.js';
 import * as prices from './prices.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -229,7 +229,7 @@ function chartBoxInner(sym, sid = null) {
     }
     return `${chartControls()}<p class="muted small center chart-empty">ไม่มีข้อมูล${prices.GRANS[state.gran].label}ของ ${esc(sym)} — ลองเลือก "รายสัปดาห์"</p>`;
   }
-  return `${chartControls()}${ser.name ? `<p class="muted small chart-name">${esc(ser.name)}</p>` : ''}${lineChart(ser, { purchaseDays: sid ? purchaseDaysOf(sid) : [], unit: prices.GRANS[state.gran].unit })}${priceNote()}`;
+  return `${chartControls()}${ser.name ? `<p class="muted small chart-name">${esc(ser.name)}</p>` : ''}${lineChart(ser, { purchaseDays: sid ? purchaseDaysOf(sid) : [], unit: ser.intraday ? 'ราคาระหว่างวัน ทุก 30 นาที' : prices.GRANS[state.gran].unit })}${priceNote()}`;
 }
 const chartBox = (sym, sid = null) => `<div class="chart-box" data-sym="${esc(sym)}" data-sid="${sid || ''}">${chartBoxInner(sym, sid)}</div>`;
 
@@ -269,7 +269,7 @@ function renderMine() {
 }
 
 // หุ้นน่าสนใจ — โหลดจากเน็ตทุกครั้งที่เปิด (เก็บไว้ 10 นาที) ไม่มีเน็ต = ไม่แสดง
-const WATCH_BASIS = [['d', 'วันนี้'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']];
+const WATCH_BASIS = [['d', 'วันนี้'], ['w', '1 สัปดาห์'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']];
 const watchOffline = (why) =>
   `<div class="card empty"><div class="empty-ic">📡</div><h3>${why === 'offline' ? 'ต้องต่ออินเทอร์เน็ต' : 'โหลดข้อมูลไม่สำเร็จ'}</h3><p>หน้านี้แสดงเฉพาะตอนต่อเน็ต เพื่อให้เห็นราคาล่าสุดเสมอ</p><button class="btn ghost wide" data-act="watch-reload">ลองอีกครั้ง</button></div>`;
 // เน็ตหลุด/กลับมา ขณะเปิดแท็บหุ้นน่าสนใจ → วาดใหม่
@@ -351,7 +351,7 @@ function renderMacro() {
         ${ser ? sparkline(ser, 110, 40, { neutral: true }) : ''}
       </div>
       <div class="m-chg">
-        ${[['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']].map(([k, l]) => { const v = x.chg?.[k] ?? null; return `<span>${l} <b class="${dirClass(v)}">${pctText(v)}</b></span>`; }).join('')}
+        ${[['w', '1 สัปดาห์'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']].map(([k, l]) => { const v = x.chg?.[k] ?? null; return `<span>${l} <b class="${dirClass(v)}">${pctText(v)}</b></span>`; }).join('')}
       </div>
       ${sym === 'TH-GOLD' ? '<p class="muted small m-note">ประมาณจาก ราคาทองโลก × ค่าเงินบาท (บาททองคำ 15.244 กรัม, 96.5%) — อาจต่างจากราคาประกาศของสมาคมค้าทองคำเล็กน้อย</p>' : ''}
     </button>`;

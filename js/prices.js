@@ -31,7 +31,8 @@ export const info = (sym) => (data && data.symbols[key(sym)]) || null;
 
 // ความถี่ + ช่วงเวลาที่เลือกได้
 export const GRANS = {
-  d: { label: 'รายวัน', unit: 'ราคาปิดรายวัน', ranges: [['1M', '1 เดือน', 31], ['3M', '3 เดือน', 92], ['6M', '6 เดือน', 183], ['1Y', '1 ปี', 366]] },
+  // 1D / 1W ใช้ราคาระหว่างวัน (ทุก 30 นาที) — ถ้าไม่มี ใช้ราคาปิดรายวันแทน
+  d: { label: 'รายวัน', unit: 'ราคาปิดรายวัน', ranges: [['1D', '1 วัน', 1, true], ['1W', '1 สัปดาห์', 7, true], ['1M', '1 เดือน', 31], ['3M', '3 เดือน', 92], ['6M', '6 เดือน', 183], ['1Y', '1 ปี', 366]] },
   w: { label: 'รายสัปดาห์', unit: 'ราคาปิดรายสัปดาห์', ranges: [['6M', '6 เดือน', 183], ['1Y', '1 ปี', 366], ['3Y', '3 ปี', 1096], ['5Y', '5 ปี', null]] },
   m: { label: 'รายเดือน', unit: 'ราคาปิดรายเดือน', ranges: [['3Y', '3 ปี', 1096], ['5Y', '5 ปี', 1827], ['10Y', '10 ปี', 3653], ['MAX', 'ทั้งหมด', null]] },
 };
@@ -92,6 +93,14 @@ export function series(sym, gran = 'w', rangeId = '5Y') {
     const dd = detail.get(key(sym));
     if (!dd || typeof dd !== 'object') return null;
     src = gran === 'd' ? dd.d : dd.m;
+  }
+  // ระหว่างวัน: 1 วัน = ราคาปิดรอบก่อน + ทุกจุดของรอบล่าสุด · 1 สัปดาห์ = ทั้ง 5 วันทำการ
+  if (r[3]) {
+    const it = detail.get(key(sym)).i;
+    if (it && it.p && it.p.length >= 2) {
+      const i0 = r[0] === '1D' ? Math.max(0, Math.min((it.s || 0) - 1, it.p.length - 2)) : 0;
+      return { cur: s.cur || 'USD', name: s.name || '', gran, intraday: true, t: it.t.slice(i0), p: it.p.slice(i0) };
+    }
   }
   if (!src || !src.p || src.p.length < 2) return null;
   const c = cut(src.t, src.p, r[2]);

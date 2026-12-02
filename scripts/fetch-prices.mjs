@@ -48,7 +48,7 @@ async function chart(sym, range, interval) {
       const pts = [];
       for (let i = 0; i < ts.length; i++) {
         const c = closes[i];
-        if (c != null && Number.isFinite(c)) pts.push([toDay(ts[i]), r2(c)]);
+        if (c != null && Number.isFinite(c)) pts.push(interval.endsWith('m') ? [Math.round((ts[i] / 86400) * 1e5) / 1e5, r2(c), toDay(ts[i])] : [toDay(ts[i]), r2(c)]);
       }
       return { meta: r.meta || {}, pts };
     } catch (e) {
@@ -87,6 +87,14 @@ function valueDaysAgo(daily, days) {
 }
 const pct = (a, b) => (b == null ? null : b ? r2(((a - b) / b) * 100) : 0);
 
+function intradayOf(pts) {
+  if (!pts || pts.length < 2) return null;
+  const lastDay = pts[pts.length - 1][2];
+  let s = pts.findIndex((p) => p[2] === lastDay);
+  if (s < 0) s = 0;
+  return { t: pts.map((p) => p[0]), p: pts.map((p) => p[1]), s };
+}
+
 function build(sym, dailyRaw, monthlyRaw, meta) {
   const daily = lastPer(dailyRaw, dayKey);
   if (daily.length < 2) throw new Error('not enough data');
@@ -98,7 +106,7 @@ function build(sym, dailyRaw, monthlyRaw, meta) {
     cur: /^[A-Z]{3}$/.test(meta.currency || '') ? meta.currency : 'USD',
     name: NAMES[sym] || meta.shortName || meta.longName || '',
     q: { last, prev, at: Number.isFinite(meta.regularMarketTime) ? meta.regularMarketTime : daily[daily.length - 1][0] * 86400 },
-    chg: { d: pct(last, prev), m: pct(last, valueDaysAgo(daily, 30)), y: pct(last, valueDaysAgo(daily, 365)), y5: pct(last, valueDaysAgo(daily, 1820)) },
+    chg: { d: pct(last, prev), w: pct(last, valueDaysAgo(daily, 7)), m: pct(last, valueDaysAgo(daily, 30)), y: pct(last, valueDaysAgo(daily, 365)), y5: pct(last, valueDaysAgo(daily, 1820)) },
     daily,
     weekly,
     monthly,
@@ -153,6 +161,12 @@ for (const sym of symbols) {
     await sleep(150);
     const m = await chart(sym, '30y', '1mo'); // range=max จะได้รายไตรมาส จึงขอ 30 ปีแทน
     built[sym] = build(sym, d.pts, m.pts, d.meta);
+    await sleep(150);
+    try {
+      const i = await chart(sym, '5d', '30m');
+      built[sym].intraRaw = i.pts;
+      built[sym].intraday = intradayOf(i.pts);
+    } catch { /* ไม่มีข้อมูลระหว่างวัน → กราฟ 1 วัน/1 สัปดาห์ ใช้รายวันแทน */ }
     process.stdout.write('.');
   } catch (e) {
     failed.push(`${sym} (${e.message})`);
@@ -168,6 +182,12 @@ if (built['GC=F'] && built['THB=X']) {
   const daily = combine(g.daily, fx.daily);
   const monthly = combine(g.monthly, fx.monthly, monthKey);
   const t = build('TH-GOLD', daily, monthly, { currency: 'THB', regularMarketTime: g.q.at });
+  if (g.intraRaw && fx.intraRaw) {
+    const fxPts = fx.intraRaw.map((p) => [p[0], p[1]]);
+    const comb = combine(g.intraRaw.map((p) => [p[0], p[1]]), fxPts);
+    const dayOf = new Map(g.intraRaw.map((p) => [p[0], p[2]]));
+    t.intraday = intradayOf(comb.map(([tt, v]) => [tt, v, dayOf.get(tt)]));
+  }
   t.q.last = Math.round(g.q.last * fx.q.last * GOLD_BAHT_FACTOR);
   t.q.prev = Math.round(g.q.prev * fx.q.prev * GOLD_BAHT_FACTOR);
   t.chg.d = pct(t.q.last, t.q.prev);
@@ -192,7 +212,7 @@ for (const sym of [...symbols, 'TH-GOLD']) {
     const w = toTP(b.weekly);
     out[sym] = { cur: b.cur, name: b.name, t: w.t, p: w.p, q: b.q, chg: b.chg };
     const yearAgo = b.daily[b.daily.length - 1][0] - 400;
-    await writeFile(path.join(DATA, 's', sym + '.json'), JSON.stringify({ d: toTP(b.daily.filter((p) => p[0] >= yearAgo)), m: toTP(b.monthly) }));
+    await writeFile(path.join(DATA, 's', sym + '.json'), JSON.stringify({ d: toTP(b.daily.filter((p) => p[0] >= yearAgo)), m: toTP(b.monthly), ...(b.intraday ? { i: b.intraday } : {}) }));
   } else {
     if (previous[sym]) out[sym] = previous[sym]; // ดึงไม่ได้รอบนี้ → ใช้ของเดิม
     await restoreDetail(sym);

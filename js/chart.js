@@ -7,6 +7,8 @@ const DAY = 86400000;
 const thMonthYear = (day) => new Date(day * DAY).toLocaleDateString('th-TH', { month: 'short', year: '2-digit' });
 const thFullDate = (day) => new Date(day * DAY).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
 const thDayMonth = (day) => new Date(day * DAY).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+const thTime = (day) => new Date(day * DAY).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+const thDayTime = (day) => thDayMonth(day) + ' ' + thTime(day);
 // ราคา: USD → $ · THB → ฿ · อื่นๆ ต่อท้ายด้วยรหัสสกุลเงิน · ตัวเลขใหญ่ (≥10,000) ไม่แสดงทศนิยม
 export const money = (n, cur) => {
   cur = /^[A-Z]{3}$/.test(cur || '') ? cur : ''; // กันค่าแปลกจากไฟล์ข้อมูล
@@ -41,8 +43,10 @@ export function sparkline(ser, w = 46, h = 16, { neutral = false } = {}) {
   if (!ser) return '';
   const c = change(ser);
   const { x, y } = scale(ser, w - 3, h, 2, 2);
-  const pts = ser.t.map((t, i) => `${x(t).toFixed(1)},${y(ser.p[i]).toFixed(1)}`).join(' ');
-  const lx = x(ser.t[ser.t.length - 1]);
+  const n = ser.p.length;
+  const xi = (i) => (ser.intraday ? (i / Math.max(1, n - 1)) * (w - 3) : x(ser.t[i]));
+  const pts = ser.t.map((t, i) => `${xi(i).toFixed(1)},${y(ser.p[i]).toFixed(1)}`).join(' ');
+  const lx = xi(n - 1);
   const ly = y(ser.p[ser.p.length - 1]);
   return `<svg class="spark ${neutral ? 'flat' : dirClass(c.pct)}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="1.8" fill="currentColor"/></svg>`;
 }
@@ -54,7 +58,8 @@ function niceTicks(lo, hi, count = 3) {
   const mag = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= count + 0.5) || 10 * mag;
   const ticks = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) ticks.push(Math.round(v * 100) / 100);
+  // ครอบทั้งช่วง: เส้นล่างสุด ≤ ต่ำสุด และเส้นบนสุด ≥ สูงสุด
+  for (let v = Math.floor(lo / step) * step; v < hi + step - 1e-9; v += step) ticks.push(Math.round(v * 100) / 100);
   return ticks;
 }
 
@@ -65,8 +70,9 @@ let seq = 0;
 export function lineChart(ser, { purchaseDays = [], unit = 'ราคาปิด' } = {}) {
   const buyLabel = ser.gran === 'd' ? 'วันที่ซื้อ' : ser.gran === 'm' ? 'เดือนที่ซื้อ' : 'สัปดาห์ที่ซื้อ';
   const span = ser.t[ser.t.length - 1] - ser.t[0];
-  const axisDate = span < 200 ? thDayMonth : thMonthYear; // ช่วงสั้น → แสดงวัน+เดือน
-  const tipDate = ser.gran === 'm' ? thMonthYear : thFullDate; // รายเดือน → แสดงเดือน+ปี
+  // ช่วงสั้น → วัน+เดือน · ระหว่างวัน 1 วัน → เวลา · รายเดือน → เดือน+ปี
+  const axisDate = ser.intraday ? (span < 1.5 ? thTime : thDayMonth) : span < 200 ? thDayMonth : thMonthYear;
+  const tipDate = ser.intraday ? thDayTime : ser.gran === 'm' ? thMonthYear : thFullDate;
   const W = 340;
   const H = 180;
   const padR = 44;
@@ -84,16 +90,19 @@ export function lineChart(ser, { purchaseDays = [], unit = 'ราคาปิ�
   const x = (t) => ((t - t0) / tSpan) * plotW;
   const y = (p) => padT + (1 - (p - lo) / ySpan) * (H - padT - padB);
 
-  const pts = ser.t.map((t, i) => [x(t), y(ser.p[i])]);
+  const xi = (i) => (ser.intraday ? (i / Math.max(1, ser.p.length - 1)) * plotW : x(ser.t[i]));
+  const pts = ser.t.map((t, i) => [xi(i), y(ser.p[i])]);
   const line = pts.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(' ');
   const area = `M0,${H - padB} L${line.split(' ').join(' L')} L${plotW},${H - padB} Z`;
 
   const grid = ticks
     .map((v) => `<line x1="0" x2="${plotW}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="grid"/><text x="${W - 2}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end" class="axis">${v >= 10000 ? Math.round(v / 1000).toLocaleString('en-US') + 'k' : v.toLocaleString('en-US')}</text>`)
     .join('');
-  const xIdx = [0, Math.floor((ser.t.length - 1) / 2), ser.t.length - 1];
+  // 1 วัน: จุดแรกคือราคาปิดรอบก่อน → ป้ายแรกใช้จุดที่ 2 (เวลาเปิดรอบนี้)
+  const i0 = ser.intraday && span < 1.5 && ser.t.length > 2 ? 1 : 0;
+  const xIdx = [i0, Math.floor((i0 + ser.t.length - 1) / 2), ser.t.length - 1];
   const xLabels = xIdx
-    .map((i, k) => `<text x="${x(ser.t[i]).toFixed(1)}" y="${H - 6}" text-anchor="${k === 0 ? 'start' : k === 2 ? 'end' : 'middle'}" class="axis">${axisDate(ser.t[i])}</text>`)
+    .map((i, k) => `<text x="${xi(i).toFixed(1)}" y="${H - 6}" text-anchor="${k === 0 ? 'start' : k === 2 ? 'end' : 'middle'}" class="axis">${axisDate(ser.t[i])}</text>`)
     .join('');
 
   // จุดที่ซื้อ: วางบนสัปดาห์ที่ใกล้ที่สุดในช่วงกราฟ
@@ -103,6 +112,8 @@ export function lineChart(ser, { purchaseDays = [], unit = 'ราคาปิ�
     let best = -1;
     if (ser.gran === 'm') {
       best = ser.t.findIndex((t) => mKey(t) === mKey(d)); // รายเดือน: จับคู่เดือนเดียวกัน
+    } else if (ser.intraday) {
+      best = ser.t.findIndex((t) => Math.floor(t) === d); // ระหว่างวัน: จุดแรกของวันที่ซื้อ
     } else if (d >= ser.t[0] - 3 && d <= ser.t[ser.t.length - 1] + 7) {
       best = 0;
       for (let i = 1; i < ser.t.length; i++) if (Math.abs(ser.t[i] - d) < Math.abs(ser.t[best] - d)) best = i;
