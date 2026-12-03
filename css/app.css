@@ -512,3 +512,6 @@ button.an-card:active { background: rgba(255, 255, 255, .03); }
 .sort-row .chip { padding: 5px 11px; font-size: 12.5px; flex: none; }
 .sort-row .chip.on { background: var(--chart-line); border-color: var(--chart-line); color: #062033; }
 .cg-name b .dot { width: 8px; height: 8px; margin-right: 5px; vertical-align: 1px; }
+
+.ad-score { flex-wrap: wrap; justify-content: center; }
+.ad-raw { flex-basis: 100%; text-align: center; font-style: normal; font-size: 10.5px; color: var(--down); margin-top: 2px; }

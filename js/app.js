@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.14.1';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -682,7 +682,7 @@ function openAnalysisSheet(sym, sid = null) {
   openSheet(`
     <h3>${esc(sym)} <small class="muted">${esc(s?.description || info?.name || '')}</small></h3>
     <div class="ad-top lvb-${a.level}">
-      <div class="ad-score"><b>${a.score}</b><small>/100</small></div>
+      <div class="ad-score"><b>${a.score}</b><small>/100</small>${a.rawScore !== a.score ? `<em class="ad-raw">ก่อนปรับ ${a.rawScore}</em>` : ''}</div>
       <div class="ad-meta">
         <div>${levelBadge(a)} <span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span></div>
         <div class="ad-split">
@@ -808,7 +808,7 @@ function renderAnalysis() {
       </div>
       <div class="an-bar"><i style="width:${a.score}%"></i></div>
       <div class="an-sub">${levelBadge(a)}<span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span>${a.mixed ? '<span class="an-mixed">⚖ สัญญาณขัดกัน</span>' : ''}${a.confidence.level === 'low' ? '<span class="muted small">ข้อมูลน้อย</span>' : ''}</div>
-      ${a.levelNote ? '<div class="an-override">ปรับระดับ: ราคาอ่อนแอมาก แม้คะแนนรวมไม่ต่ำ — แตะดูเหตุผล</div>' : ''}
+      ${a.levelNote ? `<div class="an-override">ปรับเป็น 🔴: ราคาอ่อนแอมาก — คะแนนลดจาก ${a.rawScore} เป็น ${a.score} · แตะดูเหตุผล</div>` : ''}
       <div class="an-guide-line">${esc(a.guidance.title)}</div>
       <div class="an-foot muted small"><span>ราคา ${a.priceScore}${a.fundScore != null ? ` · พื้นฐาน ${a.fundScore}` : ' · ใช้คะแนนราคา'}</span><span>รายละเอียด ›</span></div>
     </button>`;
@@ -873,7 +873,7 @@ function renderAnalysis() {
       <li><b>คะแนนพื้นฐาน &amp; ข่าว</b> (100) = การเติบโตของรายได้/กำไร 35 · นักวิเคราะห์ 35 · ราคาเป้าหมาย 15 · โทนหัวข่าว 15 — คิดจากส่วนที่มีข้อมูล แล้วเทียบเป็น 100</li>
       <li><b>คะแนนรวม</b> = ราคา 50% + พื้นฐาน &amp; ข่าว 50% · ETF/ไม่มีข้อมูลงบ = ใช้คะแนนราคาอย่างเดียว</li>
       <li>เกณฑ์นักวิเคราะห์/ราคาเป้าหมายตั้งไว้เข้ม เพราะนักวิเคราะห์มักแนะนำ "ซื้อ" และตั้งเป้าสูงกว่าราคาจริงเกือบทุกตัว</li>
-      <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 ควรพิจารณา = คะแนนรวม &lt; 28 · หรือคะแนนราคา &lt; 25 · หรือขาลงที่ย่อตัวเกิน 35% (และพื้นฐานไม่แข็งแรงมาก) — 2 กรณีหลัง<b>สถานะสำคัญกว่าคะแนนรวม</b> จึงอาจเห็น 🔴 ที่คะแนนรวม 50+ (มีหมายเหตุบอกเหตุผล)</li>
+      <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 ควรพิจารณา = คะแนนรวม &lt; 28 · หรือคะแนนราคา &lt; 25 · หรือขาลงที่ย่อตัวเกิน 35% (และพื้นฐานไม่แข็งแรงมาก) — 2 กรณีหลัง<b>สถานะสำคัญกว่าคะแนนรวม</b> คะแนนจะถูกลดลงมาอยู่ในช่วง 🔴 (&lt; 28) ให้ตัวเลขตรงกับสีเสมอ — คะแนนก่อนปรับดูได้ในหน้าต่างรายละเอียด</li>
       <li><b>แผนงบ "ตามผลวิเคราะห์"</b> แบ่งตามสถานะก่อนเสมอ: 🟢 &gt; ⚪ &gt; 🟡 &gt; 🔴 แล้วค่อยดูคะแนนภายในสถานะเดียวกัน</li>
       <li>⚖ สัญญาณขัดกัน = ราคาอ่อน (&lt; 40 หรือขาลงที่ย่อตัวลึก) แต่พื้นฐานดี (≥ 70) · หรือราคาแรง (≥ 60) แต่พื้นฐานอ่อน (≤ 35)</li>
       <li><b>ความสนใจ</b> (จำนวนข่าว, คนเข้าดู Wikipedia) แสดงเป็นข้อมูลประกอบ ไม่ได้นำมาคิดคะแนน</li>

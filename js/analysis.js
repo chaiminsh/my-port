@@ -142,7 +142,10 @@ function compute(info, ins) {
     level = 'review'; // ราคาอ่อนแอมาก → ควรพิจารณาเสมอ
     override = `ราคาอ่อนแอมาก (คะแนนราคา ${priceScore} ต่ำกว่า 25)`;
   }
-  const levelNote = override && byScore !== 'review' ? `ปรับเป็น "ควรพิจารณา" เพราะ${override} — แม้คะแนนรวม ${score} (ตามเกณฑ์คะแนนจะเป็น "${LEVELS[byScore].label}") เพราะพื้นฐาน/นักวิเคราะห์ช่วยดึงคะแนนขึ้น` : null;
+  // ถูกปรับเป็น 🔴 ทั้งที่คะแนนรวมสูงกว่าเกณฑ์ → ลดคะแนนลงมาอยู่ในช่วง 🔴 (< 28) โดยคงลำดับ (×27/100) ให้ตัวเลขตรงกับสีเสมอ
+  const overridden = !!override && byScore !== 'review';
+  const finalScore = overridden ? Math.min(27, Math.round((score * 27) / 100)) : score;
+  const levelNote = overridden ? `ปรับเป็น "ควรพิจารณา" เพราะ${override} — คะแนนรวมก่อนปรับ ${score} (ตามเกณฑ์จะเป็น "${LEVELS[byScore].label}" เพราะพื้นฐาน/นักวิเคราะห์ช่วยดึงขึ้น) จึงลดคะแนนเหลือ ${finalScore} ให้ตรงกับสถานะ` : null;
 
   // ---------- สัญญาณขัดกัน ----------
   let mixed = null;
@@ -207,7 +210,8 @@ function compute(info, ins) {
   notes.push(...fund.extra);
 
   return {
-    score,
+    score: finalScore,
+    rawScore: score, // คะแนนรวมก่อนปรับตามสถานะ
     priceScore,
     fundScore: fund.score,
     fundCoverage: fund.coverage,
