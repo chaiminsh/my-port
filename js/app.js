@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.12.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -629,6 +629,7 @@ function openAnalysisSheet(sym, sid = null) {
     </div>
     <div class="an-bar"><i style="width:${a.score}%"></i></div>
 
+    ${a.levelNote ? `<div class="ad-override">🔴 ${esc(a.levelNote)}</div>` : ''}
     ${a.mixed ? `<div class="ad-mixed">⚖ ${esc(a.mixed.text)}</div>` : ''}
 
     <section class="ad-guide">
@@ -675,12 +676,12 @@ function planStocks() {
 const PLAN_METHODS = [
   ['equal', 'เท่ากันทุกตัว'],
   ['balance', 'เติมตัวที่ซื้อน้อย'],
-  ['score', 'ถ่วงตามคะแนน'],
+  ['score', 'ตามผลวิเคราะห์'],
 ];
 const PLAN_HINT = {
   equal: 'แบ่งงบเท่ากันทุกตัว',
   balance: 'เติมเงินให้ตัวที่ยอดซื้อรวมน้อยที่สุดก่อน จนเท่าตัวถัดไป แล้วไล่ขึ้นไป — ให้แต่ละตัวมียอดใกล้เคียงกัน (พอร์ตสมดุลขึ้น)',
-  score: 'ตัวคะแนนสูงได้เงินมากกว่า ตัวคะแนนต่ำได้น้อยกว่า',
+  score: 'แบ่งตามสถานะ: 🟢 ได้มากสุด → ⚪ → 🟡 → 🔴 น้อยสุดเสมอ (ภายในสถานะเดียวกัน คะแนนสูงได้มากกว่า)',
 };
 
 function planResultsHtml() {
@@ -703,8 +704,15 @@ function planResultsHtml() {
     .join('');
   const sum = [...alloc.values()].reduce((x, y) => x + y, 0);
   const nReview = items.filter((x) => x.a && x.a.level === 'review').length;
+  // แผนที่ไม่ได้แบ่งตามสถานะ แต่ยังใส่เงินให้ตัว 🔴/🟡 → เตือนว่าขัดกับแนวทาง
+  const fundedReview = items.filter((x) => x.a && x.a.level === 'review' && (alloc.get(x.id) || 0) > 0);
+  const fundedWatch = items.filter((x) => x.a && x.a.level === 'watch' && (alloc.get(x.id) || 0) > 0);
+  const conflict = plan.method !== 'score' && (fundedReview.length || fundedWatch.length)
+    ? `<div class="plan-warn">⚠ แผนนี้ไม่ได้ปรับตามผลวิเคราะห์: ${fundedReview.length ? `ตัว 🔴 ${fundedReview.map((x) => esc(x.s.symbol)).join(', ')} ยังได้เงิน (แนวทาง: หยุดเพิ่มเงิน)` : ''}${fundedReview.length && fundedWatch.length ? ' · ' : ''}${fundedWatch.length ? `ตัว 🟡 ${fundedWatch.map((x) => esc(x.s.symbol)).join(', ')} ได้เท่าตัวอื่น (แนวทาง: ชะลอ)` : ''} — ถ้าจะทำตามแนวทาง เลือก "ตามผลวิเคราะห์"${fundedReview.length ? ' หรือติ๊ก "ไม่ใส่เงินในตัว 🔴"' : ''}</div>`
+    : '';
   return `
     <p class="muted small">${esc(PLAN_HINT[plan.method] || '')}</p>
+    ${conflict}
     <ul class="plan-list">${rows}</ul>
     <div class="confirm-total"><span>รวม ${items.length} ตัว${nReview ? ` · ⚠ ควรพิจารณา ${nReview} ตัว` : ''}</span><b>${fmtShort(sum)} บาท</b></div>
     <button class="btn primary wide" data-act="plan-apply">ใส่ยอดลงช่อง "รอบล่าสุด" ในหน้าพอร์ต</button>
@@ -735,6 +743,7 @@ function renderAnalysis() {
       </div>
       <div class="an-bar"><i style="width:${a.score}%"></i></div>
       <div class="an-sub">${levelBadge(a)}<span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span>${a.mixed ? '<span class="an-mixed">⚖ สัญญาณขัดกัน</span>' : ''}${a.confidence.level === 'low' ? '<span class="muted small">ข้อมูลน้อย</span>' : ''}</div>
+      ${a.levelNote ? '<div class="an-override">ปรับระดับ: ราคาอ่อนแอมาก แม้คะแนนรวมไม่ต่ำ — แตะดูเหตุผล</div>' : ''}
       <div class="an-guide-line">${esc(a.guidance.title)}</div>
       <div class="an-foot muted small"><span>ราคา ${a.priceScore}${a.fundScore != null ? ` · พื้นฐาน ${a.fundScore}` : ' · ใช้คะแนนราคา'}</span><span>รายละเอียด ›</span></div>
     </button>`;
@@ -799,7 +808,8 @@ function renderAnalysis() {
       <li><b>คะแนนพื้นฐาน &amp; ข่าว</b> (100) = การเติบโตของรายได้/กำไร 35 · นักวิเคราะห์ 35 · ราคาเป้าหมาย 15 · โทนหัวข่าว 15 — คิดจากส่วนที่มีข้อมูล แล้วเทียบเป็น 100</li>
       <li><b>คะแนนรวม</b> = ราคา 50% + พื้นฐาน &amp; ข่าว 50% · ETF/ไม่มีข้อมูลงบ = ใช้คะแนนราคาอย่างเดียว</li>
       <li>เกณฑ์นักวิเคราะห์/ราคาเป้าหมายตั้งไว้เข้ม เพราะนักวิเคราะห์มักแนะนำ "ซื้อ" และตั้งเป้าสูงกว่าราคาจริงเกือบทุกตัว</li>
-      <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 ควรพิจารณา = คะแนนรวม &lt; 28 · หรือคะแนนราคา &lt; 25 · หรือขาลงที่ย่อตัวเกิน 35% (และพื้นฐานไม่แข็งแรงมาก)</li>
+      <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 ควรพิจารณา = คะแนนรวม &lt; 28 · หรือคะแนนราคา &lt; 25 · หรือขาลงที่ย่อตัวเกิน 35% (และพื้นฐานไม่แข็งแรงมาก) — 2 กรณีหลัง<b>สถานะสำคัญกว่าคะแนนรวม</b> จึงอาจเห็น 🔴 ที่คะแนนรวม 50+ (มีหมายเหตุบอกเหตุผล)</li>
+      <li><b>แผนงบ "ตามผลวิเคราะห์"</b> แบ่งตามสถานะก่อนเสมอ: 🟢 &gt; ⚪ &gt; 🟡 &gt; 🔴 แล้วค่อยดูคะแนนภายในสถานะเดียวกัน</li>
       <li>⚖ สัญญาณขัดกัน = ราคาอ่อน (&lt; 40 หรือขาลงที่ย่อตัวลึก) แต่พื้นฐานดี (≥ 70) · หรือราคาแรง (≥ 60) แต่พื้นฐานอ่อน (≤ 35)</li>
       <li><b>ความสนใจ</b> (จำนวนข่าว, คนเข้าดู Wikipedia) แสดงเป็นข้อมูลประกอบ ไม่ได้นำมาคิดคะแนน</li>
       <li>ระบบจำคะแนนวันละครั้ง เพื่อแสดงว่าดีขึ้น/แย่ลงจาก 7 และ 30 วันก่อน</li>

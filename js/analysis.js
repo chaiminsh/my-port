@@ -132,8 +132,17 @@ function compute(info, ins) {
   let level = score >= 70 ? 'strong' : score >= 50 ? 'ok' : score >= 28 ? 'watch' : 'review';
   const deepDown = direction === 'down' && dd <= -0.35 && rising === false;
   const weakPrice = priceScore < 25;
-  if (deepDown && !(fund.score != null && fund.score >= 75)) level = 'review'; // ขาลงชัด + ย่อลึก (เว้นพื้นฐานแข็งแรงมาก)
-  if (weakPrice) level = 'review'; // ราคาอ่อนแอมาก → ควรพิจารณาเสมอ
+  const byScore = level;
+  let override = null;
+  if (deepDown && !(fund.score != null && fund.score >= 75)) {
+    level = 'review'; // ขาลงชัด + ย่อลึก (เว้นพื้นฐานแข็งแรงมาก)
+    override = `ขาลงต่อเนื่องและราคาย่อตัวลึก ${pct(dd)} จากจุดสูงสุดรอบ 1 ปี`;
+  }
+  if (weakPrice) {
+    level = 'review'; // ราคาอ่อนแอมาก → ควรพิจารณาเสมอ
+    override = `ราคาอ่อนแอมาก (คะแนนราคา ${priceScore} ต่ำกว่า 25)`;
+  }
+  const levelNote = override && byScore !== 'review' ? `ปรับเป็น "ควรพิจารณา" เพราะ${override} — แม้คะแนนรวม ${score} (ตามเกณฑ์คะแนนจะเป็น "${LEVELS[byScore].label}") เพราะพื้นฐาน/นักวิเคราะห์ช่วยดึงคะแนนขึ้น` : null;
 
   // ---------- สัญญาณขัดกัน ----------
   let mixed = null;
@@ -164,9 +173,11 @@ function compute(info, ins) {
   if (level === 'review') steps.push('ถามตัวเองว่าเหตุผลที่ซื้อยังจริงอยู่ไหม — ถ้าไม่ใช่แล้ว พิจารณาลดหรือขาย · ถ้ายังเชื่อ ถือต่อได้แต่ไม่ต้องเพิ่มเงิน');
   if (mixed && mixed.type === 'priceWeak') {
     steps.push(
-      level === 'watch' || level === 'review'
-        ? 'พื้นฐาน/นักวิเคราะห์ยังดี — ถ้ายังเชื่อในบริษัท อาจทยอยซื้อทีละน้อยแทนการหยุดทั้งหมด'
-        : 'ราคายังอ่อนแม้พื้นฐานดี — ทยอยซื้อตามแผนได้ แต่ยังไม่ต้องเร่งเพิ่มเงินจนกว่าราคาจะกลับเป็นขาขึ้น'
+      level === 'review'
+        ? 'พื้นฐาน/นักวิเคราะห์ยังดี — ถ้ายังเชื่อในบริษัท ถือต่อได้ แต่รอให้ราคาหยุดลงและกลับเป็นขาขึ้นก่อน ค่อยกลับมาซื้อเพิ่ม'
+        : level === 'watch'
+          ? 'พื้นฐาน/นักวิเคราะห์ยังดี — ถ้ายังเชื่อในบริษัท ทยอยซื้อทีละน้อยได้ แทนการหยุดทั้งหมด'
+          : 'ราคายังอ่อนแม้พื้นฐานดี — ทยอยซื้อตามแผนได้ แต่ยังไม่ต้องเร่งเพิ่มเงินจนกว่าราคาจะกลับเป็นขาขึ้น'
     );
   }
   if (mixed && mixed.type === 'priceStrong') steps.push('ราคาวิ่งนำพื้นฐาน — ไม่ควรเพิ่มเงินเกินแผน และระวังการไล่ราคา');
@@ -202,6 +213,7 @@ function compute(info, ins) {
     fundCoverage: fund.coverage,
     weights: fund.score == null ? { price: 100, fund: 0 } : { price: W_PRICE * 100, fund: (1 - W_PRICE) * 100 },
     level,
+    levelNote,
     direction,
     short,
     mixed,
@@ -310,7 +322,7 @@ function newsOf(ins) {
 
 // แบ่งงบ — คืน Map(stockId → บาท) ปัดเป็นบาท ผลรวม = งบ
 //   'equal'   เท่ากันทุกตัว
-//   'score'   ถ่วงตามคะแนน
+//   'score'   ถ่วงตามผลวิเคราะห์: 🟢 ได้มากสุด > ⚪ > 🟡 > 🔴 น้อยสุดเสมอ · ภายในระดับเดียวกัน คะแนนสูงได้มากกว่า
 //   'balance' เติมตัวที่ยอดซื้อรวมยังน้อย ให้พอร์ตเข้าใกล้สมดุล (ต้องส่ง x.total = ยอดซื้อรวมปัจจุบัน)
 //   excludeReview = ไม่ใส่เงินในตัว "ควรพิจารณา"
 export function allocate(items, budget, { method = 'equal', excludeReview = false } = {}) {
@@ -319,7 +331,11 @@ export function allocate(items, budget, { method = 'equal', excludeReview = fals
   const pool = items.filter((x) => !(excludeReview && x.a && x.a.level === 'review'));
   if (total <= 0 || !pool.length) return out;
   let w;
-  if (method === 'score') w = pool.map((x) => Math.max((x.a ? x.a.score : 50) - 20, 5));
+  if (method === 'score') {
+    // ฐานตามระดับ (ห่างกันพอที่คะแนนจะไม่ทำให้ข้ามระดับ) + คะแนนภายในระดับ (0–0.4)
+    const BASE = { strong: 3, ok: 2, watch: 1, review: 0.3 };
+    w = pool.map((x) => (x.a ? BASE[x.a.level] + x.a.score / 250 : 1.5));
+  }
   else if (method === 'balance') {
     // เติมตัวที่ยอดซื้อน้อยสุดก่อน จนเท่าตัวถัดไป แล้วเติมพร้อมกันขึ้นไปเรื่อยๆ จนงบหมด
     const tot = pool.map((x) => Math.max(0, Number(x.total) || 0));
