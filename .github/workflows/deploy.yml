@@ -1,7 +1,7 @@
 # อัปเดตราคาหุ้น + ขึ้นเว็บ GitHub Pages
 # - push เข้า main → ดึงราคาใหม่ แล้ว deploy
-# - ทุกวันอังคาร–เสาร์ 05:30 น. เวลาไทย (หลังตลาดสหรัฐปิด) → ดึงราคา + commit prices.json + deploy
-# - ทุก 3 ชั่วโมง → ดึงราคาใหม่ (ทอง/ค่าเงิน/หุ้น) แล้ว deploy (ไม่ commit — ไม่ให้ repo บวม)
+# - ทุกวันอังคาร–เสาร์ ~05:47 น. เวลาไทย (หลังตลาดสหรัฐปิด) → ดึงราคา + commit prices.json + deploy
+# - ทุก 3 ชั่วโมง (นาทีที่ 23) → ดึงราคาใหม่ (ทอง/ค่าเงิน/หุ้น) แล้ว deploy (ไม่ commit — ไม่ให้ repo บวม)
 # data/s/*.json และ data/watch.json สร้างใหม่ทุกรอบ ไม่เก็บใน git (.gitignore)
 # data/insights.json (ข่าว/พื้นฐาน/ความสนใจ) ดึงเฉพาะ push / กดรันเอง / รอบรายวัน — รอบ 3 ชม. ใช้ของเดิมจากเว็บ
 # - กดรันเองได้ที่แท็บ Actions → "Update prices & deploy" → Run workflow
@@ -11,8 +11,9 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '30 22 * * 1-5'
-    - cron: '0 */3 * * *'
+    - cron: '47 22 * * 1-5'
+    - cron: '23 */3 * * *'
+    # หมายเหตุ: GitHub ไม่รับประกันเวลารอบอัตโนมัติ ช่วงต้นชั่วโมง/ครึ่งชั่วโมงมักถูกเลื่อนหรือข้าม จึงใช้นาทีแปลกๆ (23, 47)
   workflow_dispatch:
 
 permissions:
@@ -44,24 +45,32 @@ jobs:
         env:
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
 
-      # ข่าว / ตัวเลขพื้นฐาน / ความสนใจ → data/insights.json (ไม่เก็บใน git) — ดึงเฉพาะ push, กดรันเอง, รอบรายวัน
-      - name: Fetch insights
-        id: insights
-        if: github.event_name != 'schedule' || github.event.schedule == '30 22 * * 1-5'
-        continue-on-error: true # ดึงไม่ได้ → สคริปต์กู้ไฟล์เดิมจากเว็บ แล้ว deploy ต่อ
-        run: node scripts/fetch-insights.mjs
-        env:
-          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
-
-      # รอบทุก 3 ชั่วโมง → ไม่ดึงใหม่ ใช้ insights.json เดิมจากเว็บ (ไม่งั้นไฟล์จะหายจากเว็บหลัง deploy)
+      # ข่าว / ตัวเลขพื้นฐาน / ความสนใจ → data/insights.json (ไม่เก็บใน git)
+      # 1) เอาไฟล์เดิมจากเว็บมาก่อนทุกรอบ (ไม่งั้นไฟล์จะหายจากเว็บหลัง deploy)
       - name: Restore insights
-        if: github.event_name == 'schedule' && github.event.schedule != '30 22 * * 1-5'
         run: curl -fsS "$PAGES_URL/data/insights.json" -o data/insights.json || echo "no live insights yet"
         env:
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
 
+      # 2) เช็คอายุ — เก่ากว่า 20 ชม. ให้ดึงใหม่ (กันกรณี GitHub ข้ามรอบรายวัน)
+      - name: Check insights age
+        id: age
+        run: |
+          STALE=$(node -e "const fs=require('fs');let s='true';try{const j=JSON.parse(fs.readFileSync('data/insights.json','utf8'));s=String(!(Date.now()-Date.parse(j.updatedAt)<20*3600e3))}catch(e){};process.stdout.write(s)")
+          echo "stale=$STALE"
+          echo "stale=$STALE" >> "$GITHUB_OUTPUT"
+
+      # 3) ดึงใหม่: push / กดรันเอง / รอบรายวัน / ข้อมูลเก่าเกิน 20 ชม.
+      - name: Fetch insights
+        id: insights
+        if: github.event_name != 'schedule' || github.event.schedule == '47 22 * * 1-5' || steps.age.outputs.stale == 'true'
+        continue-on-error: true # ดึงไม่ได้ → ใช้ไฟล์เดิมที่กู้มา แล้ว deploy ต่อ
+        run: node scripts/fetch-insights.mjs
+        env:
+          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+
       - name: Commit prices
-        if: steps.fetch.outcome == 'success' && (github.event_name != 'schedule' || github.event.schedule == '30 22 * * 1-5')
+        if: steps.fetch.outcome == 'success' && (github.event_name != 'schedule' || github.event.schedule == '47 22 * * 1-5')
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

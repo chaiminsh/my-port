@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.10.1';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -208,9 +208,20 @@ const rangeChips = () => `
   </div>`;
 const chartControls = () => granChips() + rangeChips();
 
+// ข้อมูลเก่าเกินไป → เตือน (ระบบดึงข้อมูลอาจหยุด หรือเครื่องยังไม่ได้ต่อเน็ต)
+const ageDays = (iso) => (iso ? (Date.now() - Date.parse(iso)) / 86400000 : null);
+function staleWarn() {
+  const out = [];
+  const p = ageDays(prices.updatedAt());
+  if (p != null && p > 1.5) out.push(`ราคาไม่ได้อัปเดตมา ${Math.floor(p)} วัน`);
+  const i = ageDays(prices.insightsUpdatedAt());
+  if (i != null && i > 3) out.push(`ข่าว/ข้อมูลพื้นฐานไม่ได้อัปเดตมา ${Math.floor(i)} วัน`);
+  if (!out.length) return '';
+  return `<div class="banner stale-banner"><span>⚠ ${out.join(' · ')} — ลองเปิดแอปตอนต่อเน็ต ถ้ายังเป็นอยู่ ระบบดึงข้อมูลอาจมีปัญหา แจ้งผู้ดูแล</span></div>`;
+}
 const priceNote = () =>
   prices.updatedAt()
-    ? `<p class="muted small">ราคาอัปเดต ${esc(thDateTime(prices.updatedAt()))} · ที่มา Yahoo Finance · ราคาเป็นสกุลเงินของตลาด (ส่วนใหญ่ USD)</p>`
+    ? `${staleWarn()}<p class="muted small">ราคาอัปเดต ${esc(thDateTime(prices.updatedAt()))} · ที่มา Yahoo Finance · ราคาเป็นสกุลเงินของตลาด (ส่วนใหญ่ USD)</p>`
     : '<p class="muted small">กำลังโหลดราคา… (ต้องมีเน็ตครั้งแรก)</p>';
 
 const purchaseDaysOf = (sid) => purchasesOf(sid).map((p) => Math.floor(Date.parse(p.date) / 86400000));
@@ -566,6 +577,7 @@ function renderAnalysis() {
   };
 
   return `
+  ${staleWarn()}
   <div class="banner info-banner">
     <span>วิเคราะห์จาก<b>ราคาย้อนหลัง</b> + <b>การเติบโต/นักวิเคราะห์/โทนข่าว</b> ด้วยสูตรอัตโนมัติ — ข่าวประเมินจากหัวข่าวคร่าวๆ ไม่ได้อ่านเนื้อหา ใช้ประกอบการตัดสินใจ <b>ไม่ใช่คำแนะนำการลงทุน</b></span>
   </div>

@@ -430,3 +430,5 @@ body.noscroll #toast-root { bottom: auto; top: calc(12px + var(--safe-top)); }
 .interest-list li { padding: 3px 0; }
 .interest-list .hot { color: #ffcf66; }
 .sheet-news { margin: 0 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+
+.stale-banner { background: rgba(255, 107, 129, .08); border-color: rgba(255, 107, 129, .4); color: #ffc2cc; }
