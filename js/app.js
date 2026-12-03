@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -430,6 +430,7 @@ function openSymbolSheet(sym) {
   openSheet(`
     <h3>${esc(sym === 'THB=X' ? 'USD/THB' : sym === 'BTC-THB' ? 'BTC/THB' : sym)}</h3>
     ${chartBox(sym)}
+    ${sheetNewsHtml(sym)}
     ${canAdd ? `<button class="btn primary wide" data-act="sym-add" data-sym="${esc(sym)}">＋ เพิ่ม ${esc(sym)} เข้าพอร์ต</button>` : ''}
     <div class="sheet-actions one"><button class="btn ghost" data-act="sheet-cancel">ปิด</button></div>`);
   attachCharts($('#sheet-root'));
@@ -450,7 +451,52 @@ function refreshChartBox() {
 
 /* ---------- วิเคราะห์ ---------- */
 const DIR_TEXT = { up: '↗ ขาขึ้น', down: '↘ ขาลง', side: '→ ไซด์เวย์' };
-const analysisOf = (s) => (prices.ready() ? analysis.analyze(s.symbol.toUpperCase(), prices.info(s.symbol), prices.updatedAt() || '') : null);
+const analysisOf = (s) => {
+  if (!prices.ready()) return null;
+  const sym = s.symbol.toUpperCase();
+  return analysis.analyze(sym, prices.info(sym), (prices.updatedAt() || '') + '|' + (prices.insightsUpdatedAt() || ''), prices.insight(sym));
+};
+const newsDate = (t) => (t ? new Date(t * 1000).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) : '');
+
+// ข่าวล่าสุด (ไทย + อังกฤษ) — แตะเปิดอ่านที่เว็บต้นทาง
+function newsListHtml(news, max = 6) {
+  if (!news || !news.length) return '<p class="muted small">ยังไม่มีข่าวในช่วง 30 วัน</p>';
+  return `<ul class="news-list">${news
+    .slice(0, max)
+    .map((n) => `<li class="tone-${n.tone > 0 ? 'pos' : n.tone < 0 ? 'neg' : 'neu'}"><a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a><small>${n.lang === 'th' ? '🇹🇭' : '🌐'} ${esc(n.pub)}${n.t ? ' · ' + esc(newsDate(n.t)) : ''}</small></li>`)
+    .join('')}</ul>`;
+}
+
+// ความสนใจ: ข่าว 7 วันเทียบปกติ · คนเข้าดู Wikipedia เทียบค่าเฉลี่ย 30 วัน
+function interestHtml(it) {
+  if (!it) return '<p class="muted small">ยังไม่มีข้อมูลความสนใจ</p>';
+  const rows = [];
+  if (it.news) {
+    const r = it.news.ratio;
+    const trend = r == null ? '' : r >= 2 ? ' — <b class="hot">มากกว่าปกติ</b>' : r <= 0.5 ? ' — น้อยกว่าปกติ' : ' — ใกล้เคียงปกติ';
+    if (it.news.capped) rows.push(`<li>📰 ข่าวเยอะมาก — 7 วันล่าสุด ~${it.news.n7} ชิ้น (30 วันเกิน ${it.news.n30} ชิ้น)</li>`);
+    else rows.push(`<li>📰 ข่าว 7 วันล่าสุด ~${it.news.n7} ชิ้น${it.news.ratio != null ? ` (ช่วงก่อนหน้า ~${it.news.perWeek}/สัปดาห์)` : ''}${trend}</li>`);
+  }
+  if (it.wiki) {
+    const c = it.wiki.change;
+    const trend = c >= 0.3 ? ' — <b class="hot">คนสนใจเพิ่มขึ้น</b>' : c <= -0.3 ? ' — คนสนใจลดลง' : '';
+    rows.push(`<li>👥 คนเข้าดูหน้า Wikipedia ~${it.wiki.avg7.toLocaleString('en-US')}/วัน (${c >= 0 ? '+' : ''}${Math.round(c * 100)}% จากค่าเฉลี่ย 30 วัน)${trend}</li>`);
+  }
+  return `<ul class="interest-list">${rows.join('')}</ul>`;
+}
+
+// ข่าวในหน้าหุ้น/หน้าดูหุ้นอื่น
+function sheetNewsHtml(sym) {
+  const ins = prices.insight(sym);
+  if (!ins) return '';
+  const a = prices.info(sym) ? analysis.analyze(sym.toUpperCase(), prices.info(sym), (prices.updatedAt() || '') + '|' + (prices.insightsUpdatedAt() || ''), ins) : null;
+  return `
+    <div class="sheet-news">
+      <h4>ข่าวล่าสุด</h4>
+      ${newsListHtml(a ? a.news : [], 5)}
+      ${a && a.interest ? interestHtml(a.interest) : ''}
+    </div>`;
+}
 const levelBadge = (a) => (a ? `<span class="lv lv-${a.level}">${analysis.LEVELS[a.level].icon} ${analysis.LEVELS[a.level].label}</span>` : '<span class="lv">ไม่มีข้อมูล</span>');
 
 // หุ้นที่อยู่ในขอบเขตของแผน (ทั้งพอร์ต / กลุ่มเดียว)
@@ -503,19 +549,25 @@ function renderAnalysis() {
       <summary>
         <div class="an-head">
           <span class="an-sym"><i class="dot"></i><b>${esc(s.symbol)}</b><small>${esc(s.description || '')}</small></span>
-          <span class="an-score"><b>${a.score}</b><small>/100</small></span>
+          <span class="an-score"><span><b>${a.score}</b><small>/100</small></span>${a.fundScore != null ? `<em>ราคา ${a.priceScore} · พื้นฐาน ${a.fundScore}</em>` : '<em>คะแนนราคา</em>'}</span>
         </div>
         <div class="an-bar"><i style="width:${a.score}%"></i></div>
         <div class="an-sub">${levelBadge(a)}<span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span>${a.short ? '<span class="muted small">ข้อมูลน้อย</span>' : ''}<span class="an-more muted small">เหตุผล ▾</span></div>
       </summary>
       <p class="an-advice">${esc(analysis.LEVELS[a.level].advice)}</p>
+      <h5>ราคา &amp; แนวโน้ม</h5>
       <ul class="an-reasons">${a.reasons.map((r) => `<li class="r-${r.tone}">${esc(r.text)}</li>`).join('')}</ul>
+      ${a.fundReasons.length ? `<h5>การเติบโต · นักวิเคราะห์ · โทนข่าว</h5><ul class="an-reasons">${a.fundReasons.map((r) => `<li class="r-${r.tone}">${esc(r.text)}</li>`).join('')}</ul>` : '<p class="muted small">ไม่มีข้อมูลงบ/นักวิเคราะห์ (เช่น ETF) — ใช้คะแนนราคาอย่างเดียว</p>'}
+      <h5>ความสนใจ</h5>
+      ${interestHtml(a.interest)}
+      <h5>ข่าวล่าสุด</h5>
+      ${newsListHtml(a.news, 6)}
     </details>`;
   };
 
   return `
   <div class="banner info-banner">
-    <span>วิเคราะห์จาก<b>ราคาย้อนหลัง</b>เท่านั้น (แนวโน้ม โมเมนตัม การย่อตัว ความผันผวน การเติบโต) ไม่ได้ดูงบการเงินหรือข่าว — ใช้ประกอบการตัดสินใจ <b>ไม่ใช่คำแนะนำการลงทุน</b></span>
+    <span>วิเคราะห์จาก<b>ราคาย้อนหลัง</b> + <b>การเติบโต/นักวิเคราะห์/โทนข่าว</b> ด้วยสูตรอัตโนมัติ — ข่าวประเมินจากหัวข่าวคร่าวๆ ไม่ได้อ่านเนื้อหา ใช้ประกอบการตัดสินใจ <b>ไม่ใช่คำแนะนำการลงทุน</b></span>
   </div>
 
   <section class="card plan-card">
@@ -564,8 +616,12 @@ function renderAnalysis() {
       <li><b>เติบโตระยะยาว 20%</b> — ผลตอบแทนเฉลี่ยต่อปีย้อนหลังสูงสุด 5 ปี</li>
       <li><b>การย่อตัว 15%</b> — ห่างจากจุดสูงสุดรอบ 1 ปีแค่ไหน</li>
       <li><b>ความผันผวน 10%</b> — ยิ่งขึ้นลงแรง คะแนนส่วนนี้ยิ่งน้อย</li>
-      <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 &lt; 28 หรือขาลงที่ย่อตัวเกิน 35% ควรพิจารณา</li>
-      <li>ใช้ราคาปิดรายสัปดาห์ อัปเดตตามราคาในแอป (ทุก ~3 ชั่วโมง)</li>
+      <li><b>คะแนนราคา</b> = 5 ข้อข้างบนรวมกัน</li>
+      <li><b>คะแนนพื้นฐาน &amp; ข่าว</b> = การเติบโตของรายได้/กำไร 35% · ความเห็นนักวิเคราะห์ 35% · ราคาเป้าหมาย 15% · โทนหัวข่าว 15% (ใช้เฉพาะส่วนที่มีข้อมูล)</li>
+      <li><b>คะแนนรวม</b> = ราคา 65% + พื้นฐาน &amp; ข่าว 35% · ETF/ไม่มีข้อมูลงบ = ใช้คะแนนราคาอย่างเดียว</li>
+      <li><b>ความสนใจ</b> (จำนวนข่าว, คนเข้าดู Wikipedia) แสดงเป็นข้อมูลประกอบ ไม่ได้นำมาคิดคะแนน</li>
+      <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 ควรพิจารณา = คะแนนรวม &lt; 28 · หรือคะแนนราคา &lt; 25 · หรือขาลงที่ย่อตัวเกิน 35% (และพื้นฐานไม่แข็งแรงมาก)</li>
+      <li>ราคาอัปเดตทุก ~3 ชั่วโมง · ข่าว/พื้นฐาน/ความสนใจอัปเดตวันละครั้ง${prices.insightsUpdatedAt() ? ` (ล่าสุด ${esc(thDateTime(prices.insightsUpdatedAt()))})` : ''} · ที่มา Yahoo Finance, Google News, Wikipedia</li>
     </ul>
   </details>`;
 }
@@ -924,7 +980,7 @@ function stockSheet(s, gid, prefill = null) {
         <button class="btn danger-ghost small" data-act="stock-del" data-id="${s.id}">🗑 ลบหุ้นนี้</button>
       </div>`;
   }
-  const chartHtml = isNew ? '' : chartBox(s.symbol, s.id);
+  const chartHtml = isNew ? '' : chartBox(s.symbol, s.id) + sheetNewsHtml(s.symbol);
   openSheet(`
     <h3>${isNew ? 'เพิ่มหุ้น' : esc(s.symbol)}</h3>
     ${chartHtml}
@@ -1833,6 +1889,7 @@ const u = auth.currentUser();
 if (u) enterAs(u);
 else render();
 prices.load().then(refreshPrices);
+prices.loadInsights().then(refreshPrices);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') prices.load().then(refreshPrices); // โหลดใหม่ถ้าเก่ากว่า 6 ชม.
 });

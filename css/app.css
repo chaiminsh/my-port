@@ -413,3 +413,20 @@ body.noscroll #toast-root { bottom: auto; top: calc(12px + var(--safe-top)); }
 .an-help ul { padding-left: 18px; margin: 8px 0 0; }
 .flag { font-style: normal; font-size: 11px; color: var(--down); }
 .tabbar button span { white-space: nowrap; }
+
+/* ---------- v1.10: ข่าว / พื้นฐาน / ความสนใจ ---------- */
+.an-score { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.1; }
+.an-score em { font-style: normal; font-size: 10.5px; color: var(--dim); margin-top: 2px; white-space: nowrap; }
+.an-card h5 { margin: 12px 0 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; letter-spacing: .02em; }
+.news-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.news-list li { padding: 7px 0 7px 12px; border-top: 1px solid var(--line); position: relative; }
+.news-list li::before { content: ''; position: absolute; left: 0; top: 13px; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+.news-list li.tone-pos::before { background: var(--up); }
+.news-list li.tone-neg::before { background: var(--down); }
+.news-list a { color: var(--text); text-decoration: none; font-size: 13.5px; line-height: 1.4; display: block; }
+.news-list a:active { color: var(--accent); }
+.news-list small { display: block; color: var(--dim); font-size: 11.5px; margin-top: 2px; }
+.interest-list { list-style: none; margin: 4px 0 0; padding: 0; font-size: 13px; }
+.interest-list li { padding: 3px 0; }
+.interest-list .hot { color: #ffcf66; }
+.sheet-news { margin: 0 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }

@@ -3,6 +3,7 @@
 # - ทุกวันอังคาร–เสาร์ 05:30 น. เวลาไทย (หลังตลาดสหรัฐปิด) → ดึงราคา + commit prices.json + deploy
 # - ทุก 3 ชั่วโมง → ดึงราคาใหม่ (ทอง/ค่าเงิน/หุ้น) แล้ว deploy (ไม่ commit — ไม่ให้ repo บวม)
 # data/s/*.json และ data/watch.json สร้างใหม่ทุกรอบ ไม่เก็บใน git (.gitignore)
+# data/insights.json (ข่าว/พื้นฐาน/ความสนใจ) ดึงเฉพาะ push / กดรันเอง / รอบรายวัน — รอบ 3 ชม. ใช้ของเดิมจากเว็บ
 # - กดรันเองได้ที่แท็บ Actions → "Update prices & deploy" → Run workflow
 name: Update prices & deploy
 
@@ -43,12 +44,29 @@ jobs:
         env:
           PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
 
+      # ข่าว / ตัวเลขพื้นฐาน / ความสนใจ → data/insights.json (ไม่เก็บใน git) — ดึงเฉพาะ push, กดรันเอง, รอบรายวัน
+      - name: Fetch insights
+        id: insights
+        if: github.event_name != 'schedule' || github.event.schedule == '30 22 * * 1-5'
+        continue-on-error: true # ดึงไม่ได้ → สคริปต์กู้ไฟล์เดิมจากเว็บ แล้ว deploy ต่อ
+        run: node scripts/fetch-insights.mjs
+        env:
+          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+
+      # รอบทุก 3 ชั่วโมง → ไม่ดึงใหม่ ใช้ insights.json เดิมจากเว็บ (ไม่งั้นไฟล์จะหายจากเว็บหลัง deploy)
+      - name: Restore insights
+        if: github.event_name == 'schedule' && github.event.schedule != '30 22 * * 1-5'
+        run: curl -fsS "$PAGES_URL/data/insights.json" -o data/insights.json || echo "no live insights yet"
+        env:
+          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+
       - name: Commit prices
         if: steps.fetch.outcome == 'success' && (github.event_name != 'schedule' || github.event.schedule == '30 22 * * 1-5')
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/prices.json
+          git add data/wiki-map.json # ชื่อหน้า Wikipedia ที่ค้นเจอใหม่ (เก็บใน git)
           if git diff --cached --quiet; then
             echo "ราคาไม่เปลี่ยน"
           else

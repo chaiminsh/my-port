@@ -125,3 +125,20 @@ export async function loadWatch() {
     return { offline: true };
   }
 }
+
+// ข้อมูลประกอบ (ข่าว / การเติบโต & นักวิเคราะห์ / ความสนใจ) — data/insights.json อัปเดตวันละครั้ง
+let ins = null;
+let insLoading = null;
+export function loadInsights(force = false) {
+  if (insLoading && !force) return insLoading;
+  insLoading = fetch('./data/insights.json', { cache: 'no-cache' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j) => {
+      if (j && j.symbols && typeof j.symbols === 'object') ins = j;
+      return ins;
+    })
+    .catch(() => ins);
+  return insLoading;
+}
+export const insightsUpdatedAt = () => (ins ? ins.updatedAt : null);
+export const insight = (sym) => (ins && ins.symbols[String(sym).toUpperCase()]) || null;
