@@ -432,3 +432,62 @@ body.noscroll #toast-root { bottom: auto; top: calc(12px + var(--safe-top)); }
 .sheet-news { margin: 0 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 
 .stale-banner { background: rgba(255, 107, 129, .08); border-color: rgba(255, 107, 129, .4); color: #ffc2cc; }
+
+/* ---------- v1.11: การ์ดวิเคราะห์ + หน้าต่างรายละเอียด ---------- */
+button.an-card { display: block; width: 100%; text-align: left; border-top: 1px solid var(--line); padding: 10px 0; }
+button.an-card:active { background: rgba(255, 255, 255, .03); }
+.an-score { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.sc-chg { font-size: 10.5px; font-weight: 600; margin-top: 2px; white-space: nowrap; }
+.sc-chg.up { color: var(--up); }
+.sc-chg.down { color: var(--down); }
+.sc-chg.flat { color: var(--dim); }
+.an-mixed { font-size: 11.5px; font-weight: 600; color: #c9b3ff; background: rgba(108, 75, 255, .15); border: 1px solid rgba(108, 75, 255, .4); border-radius: 999px; padding: 1px 8px; }
+.an-guide-line { margin-top: 6px; font-size: 13px; color: var(--text); }
+.an-foot { display: flex; justify-content: space-between; margin-top: 4px; }
+.mixed-card { border-color: rgba(108, 75, 255, .45); background: linear-gradient(180deg, rgba(108, 75, 255, .08), var(--panel) 60%); }
+.heavy-banner { background: rgba(255, 176, 32, .07); border-color: rgba(255, 176, 32, .35); color: #f2dcae; }
+.seg3 { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+.seg3 button { padding: 6px 4px; font-size: 12.5px; }
+.pl-sym small { flex-basis: 100%; font-size: 11px; }
+
+.ad-top { display: flex; gap: 14px; align-items: center; margin-bottom: 8px; }
+.ad-score { display: flex; align-items: baseline; gap: 2px; padding: 8px 12px; border-radius: 14px; background: var(--panel2); border: 1px solid var(--line); }
+.ad-score b { font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; }
+.ad-score small { color: var(--dim); }
+.lvb-strong .ad-score { border-color: rgba(61, 220, 132, .5); }
+.lvb-watch .ad-score { border-color: rgba(255, 176, 32, .5); }
+.lvb-review .ad-score { border-color: rgba(255, 107, 129, .6); }
+.ad-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ad-split { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
+.ad-split small { color: var(--dim); }
+.ad-mixed { margin: 10px 0; padding: 10px 12px; border-radius: 12px; font-size: 13px; color: #ddd0ff; background: rgba(108, 75, 255, .12); border: 1px solid rgba(108, 75, 255, .4); }
+.sheet section { margin-top: 14px; }
+.sheet section h4 { margin: 0 0 6px; font-size: 14px; }
+.ad-guide { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+.ad-title { margin: 0 0 6px !important; font-weight: 700; font-size: 15px; }
+.ad-guide ul { margin: 0; padding-left: 18px; font-size: 13.5px; }
+.ad-guide li { margin: 4px 0; }
+.ad-levels, .ad-parts { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ad-levels td { padding: 6px 0; border-top: 1px solid var(--line); }
+.ad-levels td.r { text-align: right; padding-left: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ad-parts td { padding: 7px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.pt-label b { display: block; font-size: 13.5px; }
+.pt-label small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 1px; }
+.pt-score { width: 72px; text-align: right; white-space: nowrap; padding-left: 10px !important; font-variant-numeric: tabular-nums; }
+.pt-score b { font-size: 15px; }
+.pt-score small { color: var(--dim); }
+.pt-bar { display: block; height: 4px; background: #2a2a2e; border-radius: 4px; margin-top: 4px; overflow: hidden; }
+.pt-bar i { display: block; height: 100%; border-radius: 4px; background: var(--muted); }
+.pt-good .pt-bar i { background: var(--up); }
+.pt-mid .pt-bar i { background: #ffb020; }
+.pt-bad .pt-bar i { background: var(--down); }
+.pt-none { opacity: .55; }
+.an-mini { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 13px; }
+.an-mini-score { color: var(--accent); font-size: 12.5px; }
+.an-mini-score b { color: var(--text); font-size: 15px; }
+
+/* ค้นหาในแท็บหุ้นน่าสนใจ */
+.watch-search { margin-bottom: 10px; }
+.watch-search input { width: 100%; min-height: 44px; padding: 10px 14px; font-size: 16px; color: var(--text); background: #0b0b0c; border: 1px solid #3a3a40; border-radius: 12px; }
+.watch-search input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.tag-mine { font-style: normal; font-weight: 500; font-size: 10.5px; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 0 5px; margin-left: 4px; vertical-align: 1px; }

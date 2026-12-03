@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.10.1';
+const APP_VERSION = '1.11.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -19,6 +19,7 @@ const state = {
   chartTab: 'mine',
   watch: { status: 'idle', data: null, at: 0 },
   watchBasis: 'd',
+  watchQ: '', // คำค้นในแท็บหุ้นน่าสนใจ
   period: '1D', // ช่วงในแท็บหุ้นของฉัน / ทอง & ค่าเงิน (ค่าเริ่มต้น = วันนี้)
   persisted: false,
   installPrompt: null,
@@ -366,31 +367,66 @@ function renderWatch() {
   if (state.watch.status === 'loading') return '<div class="card empty"><div class="empty-ic">⏳</div><p>กำลังโหลดหุ้นน่าสนใจ…</p></div>';
   if (state.watch.status === 'offline' || state.watch.status === 'error') return watchOffline(state.watch.status);
   const data = state.watch.data;
+  const basis = state.watchBasis;
+  return `
+    <div class="watch-search"><input type="search" class="watch-q" value="${esc(state.watchQ)}" placeholder="ค้นหารหัสหรือชื่อ เช่น ANT, Apple" aria-label="ค้นหาหุ้น" autocomplete="off" enterkeyhint="search"></div>
+    <div class="range-chips" role="group" aria-label="เทียบการเปลี่ยนแปลง">${WATCH_BASIS.map(([k, l]) => `<button class="chip ${basis === k ? 'on' : ''}" data-act="wbasis" data-id="${k}">${l}</button>`).join('')}</div>
+    <div id="watch-list">${watchListHtml(data)}</div>
+    <p class="muted small center">กราฟย่อ = 1 ปีล่าสุด · แตะเพื่อดูกราฟเต็ม และเพิ่มเข้าพอร์ตได้</p>`;
+}
+
+const normQ = (q) => String(q || '').trim().toLowerCase();
+function watchRow(it, basis, mine) {
+  const v = it.chg?.[basis] ?? null;
+  const sp = Array.isArray(it.sp) && it.sp.length > 1 ? { t: it.sp.map((_, i) => i), p: it.sp.map(Number) } : null;
+  return `
+        <button class="cg-row" data-act="sym-open" data-sym="${esc(it.s)}">
+          <span class="cg-name"><b>${esc(it.s)}${mine ? ' <i class="tag-mine">มีในพอร์ต</i>' : ''}</b><small>${esc(it.name || '')}</small></span>
+          <span class="cg-spark">${sp ? sparkline(sp, 96, 30, { neutral: true }) : ''}</span>
+          <span class="cg-val"><b class="${dirClass(v)}">${pctText(v)}</b><small>${money(Number(it.last) || 0, it.cur)}</small></span>
+        </button>`;
+}
+
+function watchListHtml(data) {
   const owned = new Set(D().stocks.map((s) => s.symbol.toUpperCase()));
   const basis = state.watchBasis;
   const basisLabel = WATCH_BASIS.find((b) => b[0] === basis)[1];
-  let html = `
-    <div class="range-chips" role="group" aria-label="เทียบการเปลี่ยนแปลง">${WATCH_BASIS.map(([k, l]) => `<button class="chip ${basis === k ? 'on' : ''}" data-act="wbasis" data-id="${k}">${l}</button>`).join('')}</div>
-    <p class="muted small">ไม่รวมหุ้นที่มีในพอร์ตแล้ว · เรียงตามการเปลี่ยนแปลง${esc(basisLabel)} มากไปน้อย · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>`;
+  const byChg = (a, b) => (b.chg?.[basis] ?? -Infinity) - (a.chg?.[basis] ?? -Infinity);
+  const q = normQ(state.watchQ);
+  // ค้นหา: รวมทุกหมวด รวมหุ้นที่มีในพอร์ต (ติดป้าย) — ตัวที่รหัสตรงเป๊ะขึ้นก่อน
+  if (q) {
+    const seen = new Set();
+    const hits = [];
+    for (const c of data.cats || [])
+      for (const it of c.items || []) {
+        const sym = String(it.s).toUpperCase();
+        if (seen.has(sym)) continue;
+        if (sym.toLowerCase().includes(q) || String(it.name || '').toLowerCase().includes(q)) {
+          seen.add(sym);
+          hits.push({ ...it, cat: c.cat });
+        }
+      }
+    hits.sort((a, b) => (String(b.s).toLowerCase() === q) - (String(a.s).toLowerCase() === q) || byChg(a, b));
+    if (!hits.length)
+      return `<div class="card empty"><div class="empty-ic">🔍</div><h3>ไม่พบ "${esc(state.watchQ.trim())}"</h3><p>ค้นได้เฉพาะหุ้นในรายการที่ระบบดึงราคาไว้ (${(data.cats || []).reduce((n, c) => n + (c.items || []).length, 0)} ตัว) · อยากได้ตัวไหนเพิ่ม แจ้งคนดูแลแอปให้เพิ่มรหัสหุ้น</p></div>`;
+    return `
+    <p class="muted small">ผลการค้นหา ${hits.length} ตัว · เรียงตามการเปลี่ยนแปลง${esc(basisLabel)} · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>
+    <section class="card chart-group watch">
+      <div class="cg-head"><b>ผลการค้นหา</b><span class="muted small">${hits.length} ตัว</span></div>
+      ${hits.map((it) => watchRow(it, basis, owned.has(String(it.s).toUpperCase()))).join('')}
+    </section>`;
+  }
+  let html = `<p class="muted small">ไม่รวมหุ้นที่มีในพอร์ตแล้ว (ค้นหาเพื่อดูได้) · เรียงตามการเปลี่ยนแปลง${esc(basisLabel)} มากไปน้อย · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>`;
   for (const c of data.cats || []) {
-    const items = (c.items || []).filter((it) => !owned.has(String(it.s).toUpperCase())).sort((a, b) => (b.chg?.[basis] ?? -Infinity) - (a.chg?.[basis] ?? -Infinity));
+    const items = (c.items || []).filter((it) => !owned.has(String(it.s).toUpperCase())).sort(byChg);
     if (!items.length) continue;
     html += `
     <section class="card chart-group watch">
       <div class="cg-head"><b>${esc(c.cat)}</b><span class="muted small">${items.length} ตัว</span></div>
-      ${items.map((it) => {
-        const v = it.chg?.[basis] ?? null;
-        const sp = Array.isArray(it.sp) && it.sp.length > 1 ? { t: it.sp.map((_, i) => i), p: it.sp.map(Number) } : null;
-        return `
-        <button class="cg-row" data-act="sym-open" data-sym="${esc(it.s)}">
-          <span class="cg-name"><b>${esc(it.s)}</b><small>${esc(it.name || '')}</small></span>
-          <span class="cg-spark">${sp ? sparkline(sp, 96, 30, { neutral: true }) : ''}</span>
-          <span class="cg-val"><b class="${dirClass(v)}">${pctText(v)}</b><small>${money(Number(it.last) || 0, it.cur)}</small></span>
-        </button>`;
-      }).join('')}
+      ${items.map((it) => watchRow(it, basis, false)).join('')}
     </section>`;
   }
-  return html + '<p class="muted small center">กราฟย่อ = 1 ปีล่าสุด · แตะเพื่อดูกราฟเต็ม และเพิ่มเข้าพอร์ตได้</p>';
+  return html;
 }
 
 // ทอง & ค่าเงิน — ใช้ราคาที่เก็บในเครื่องได้ (บอกเวลาข้อมูลเสมอ)
@@ -462,12 +498,56 @@ function refreshChartBox() {
 
 /* ---------- วิเคราะห์ ---------- */
 const DIR_TEXT = { up: '↗ ขาขึ้น', down: '↘ ขาลง', side: '→ ไซด์เวย์' };
-const analysisOf = (s) => {
+const CONF_TEXT = { high: 'ความมั่นใจสูง', mid: 'ความมั่นใจกลาง', low: 'ความมั่นใจต่ำ' };
+const analysisStamp = () => (prices.updatedAt() || '') + '|' + (prices.insightsUpdatedAt() || '');
+const analysisFor = (sym) => {
   if (!prices.ready()) return null;
-  const sym = s.symbol.toUpperCase();
-  return analysis.analyze(sym, prices.info(sym), (prices.updatedAt() || '') + '|' + (prices.insightsUpdatedAt() || ''), prices.insight(sym));
+  const k = String(sym).toUpperCase();
+  return prices.info(k) ? analysis.analyze(k, prices.info(k), analysisStamp(), prices.insight(k)) : null;
 };
+const analysisOf = (s) => analysisFor(s.symbol);
 const newsDate = (t) => (t ? new Date(t * 1000).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) : '');
+const levelBadge = (a) => (a ? `<span class="lv lv-${a.level}">${analysis.LEVELS[a.level].icon} ${analysis.LEVELS[a.level].label}</span>` : '<span class="lv">ไม่มีข้อมูล</span>');
+
+// ---------- ประวัติคะแนน (เก็บวันละ 1 ค่าต่อหุ้น ในข้อมูลของผู้ใช้) ----------
+const dayKey = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
+function recordScores(list) {
+  if (!prices.insightsUpdatedAt()) return; // รอข้อมูลพื้นฐานก่อน — ไม่ให้ประวัติปนคะแนนคนละแบบ
+  if (!D().scoreLog) D().scoreLog = {};
+  const today = dayKey();
+  let changed = false;
+  for (const { s, a } of list) {
+    if (!a) continue;
+    const k = s.symbol.toUpperCase();
+    const log = D().scoreLog[k] || (D().scoreLog[k] = []);
+    const lastE = log[log.length - 1];
+    if (lastE && lastE[0] === today) {
+      if (lastE[1] !== a.score) { lastE[1] = a.score; changed = true; }
+    } else {
+      log.push([today, a.score]);
+      if (log.length > 180) log.splice(0, log.length - 180);
+      changed = true;
+    }
+  }
+  if (changed) commitSoon();
+}
+// คะแนนเมื่อ ~N วันก่อน (ค่าที่ใกล้ที่สุดที่ไม่ใหม่กว่านั้น)
+function scoreAgo(sym, days) {
+  const log = (D().scoreLog || {})[String(sym).toUpperCase()];
+  if (!log || !log.length) return null;
+  const target = dayKey() - days;
+  const tol = days <= 7 ? 3 : 10;
+  let v = null;
+  for (const [d, sc] of log) if (d <= target && d >= target - tol) v = sc;
+  return v;
+}
+function scoreChangeHtml(sym, score) {
+  const ago = scoreAgo(sym, 7);
+  if (ago == null) return '';
+  const d = score - ago;
+  if (d === 0) return '<span class="sc-chg flat">= 7 วัน</span>';
+  return `<span class="sc-chg ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)} จาก 7 วันก่อน</span>`;
+}
 
 // ข่าวล่าสุด (ไทย + อังกฤษ) — แตะเปิดอ่านที่เว็บต้นทาง
 function newsListHtml(news, max = 6) {
@@ -478,7 +558,7 @@ function newsListHtml(news, max = 6) {
     .join('')}</ul>`;
 }
 
-// ความสนใจ: ข่าว 7 วันเทียบปกติ · คนเข้าดู Wikipedia เทียบค่าเฉลี่ย 30 วัน
+// ความสนใจ: ข่าว 7 วันเทียบช่วงก่อน · คนเข้าดู Wikipedia เทียบค่าเฉลี่ย 30 วัน
 function interestHtml(it) {
   if (!it) return '<p class="muted small">ยังไม่มีข้อมูลความสนใจ</p>';
   const rows = [];
@@ -496,49 +576,135 @@ function interestHtml(it) {
   return `<ul class="interest-list">${rows.join('')}</ul>`;
 }
 
-// ข่าวในหน้าหุ้น/หน้าดูหุ้นอื่น
-function sheetNewsHtml(sym) {
-  const ins = prices.insight(sym);
-  if (!ins) return '';
-  const a = prices.info(sym) ? analysis.analyze(sym.toUpperCase(), prices.info(sym), (prices.updatedAt() || '') + '|' + (prices.insightsUpdatedAt() || ''), ins) : null;
+// ตารางแยกคะแนน
+function partsTableHtml(parts) {
+  return `<table class="ad-parts"><tbody>${parts
+    .map((x) => `
+      <tr class="pt-${x.tone}">
+        <td class="pt-label"><b>${esc(x.label)}</b><small>${esc(x.note)}</small></td>
+        <td class="pt-score">${x.pts == null ? '<small class="muted">ไม่นับ</small>' : `<b>${x.pts}</b><small>/${x.max}</small>`}<i class="pt-bar"><i style="width:${x.pts == null ? 0 : Math.round((100 * x.pts) / x.max)}%"></i></i></td>
+      </tr>`)
+    .join('')}</tbody></table>`;
+}
+
+// ส่วนสรุปผลวิเคราะห์ในหน้าหุ้น/หน้าดูหุ้นอื่น + ข่าว
+function sheetNewsHtml(sym, sid = null) {
+  if (MACRO.includes(String(sym).toUpperCase())) return ''; // ทอง/ค่าเงิน/BTC ไม่ใช่หุ้น — ไม่ให้คะแนนซื้อขาย
+  const a = analysisFor(sym);
+  if (!a) return '';
   return `
     <div class="sheet-news">
+      <button class="an-mini" data-act="an-open" data-sym="${esc(sym)}" data-sid="${sid || ''}">
+        <span><b>ผลวิเคราะห์</b> ${levelBadge(a)} <span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span></span>
+        <span class="an-mini-score"><b>${a.score}</b>/100 · ดูรายละเอียด ›</span>
+      </button>
       <h4>ข่าวล่าสุด</h4>
-      ${newsListHtml(a ? a.news : [], 5)}
-      ${a && a.interest ? interestHtml(a.interest) : ''}
+      ${newsListHtml(a.news, 5)}
     </div>`;
 }
-const levelBadge = (a) => (a ? `<span class="lv lv-${a.level}">${analysis.LEVELS[a.level].icon} ${analysis.LEVELS[a.level].label}</span>` : '<span class="lv">ไม่มีข้อมูล</span>');
 
+// หน้าต่างรายละเอียดผลวิเคราะห์
+function openAnalysisSheet(sym, sid = null) {
+  if (MACRO.includes(String(sym).toUpperCase())) return;
+  const a = analysisFor(sym);
+  if (!a) return toast('ยังไม่มีข้อมูลราคาของหุ้นนี้');
+  const info = prices.info(sym);
+  const s = sid ? stockById(sid) : null;
+  const ago7 = scoreAgo(sym, 7);
+  const ago30 = scoreAgo(sym, 30);
+  const owned = D().stocks.some((x) => x.symbol.toUpperCase() === String(sym).toUpperCase());
+  const canAdd = !owned && !MACRO.includes(sym);
+  openSheet(`
+    <h3>${esc(sym)} <small class="muted">${esc(s?.description || info?.name || '')}</small></h3>
+    <div class="ad-top lvb-${a.level}">
+      <div class="ad-score"><b>${a.score}</b><small>/100</small></div>
+      <div class="ad-meta">
+        <div>${levelBadge(a)} <span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span></div>
+        <div class="ad-split">
+          <span>ราคา <b>${a.priceScore}</b><small> (${a.weights.price}%)</small></span>
+          ${a.fundScore != null ? `<span>พื้นฐาน &amp; ข่าว <b>${a.fundScore}</b><small> (${a.weights.fund}%)</small></span>` : '<span class="muted">ไม่มีข้อมูลพื้นฐาน — ใช้คะแนนราคา</span>'}
+        </div>
+        <div class="muted small">${esc(a.confidence.text)}${ago7 != null || ago30 != null ? ` · คะแนนเมื่อ ${[ago7 != null ? `7 วันก่อน ${ago7}` : null, ago30 != null ? `30 วันก่อน ${ago30}` : null].filter(Boolean).join(', ')}` : ''}</div>
+      </div>
+    </div>
+    <div class="an-bar"><i style="width:${a.score}%"></i></div>
+
+    ${a.mixed ? `<div class="ad-mixed">⚖ ${esc(a.mixed.text)}</div>` : ''}
+
+    <section class="ad-guide">
+      <h4>แนวทาง</h4>
+      <p class="ad-title">${esc(a.guidance.title)}</p>
+      ${a.guidance.steps.length ? `<ul>${a.guidance.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    </section>
+
+    <section>
+      <h4>ราคาสำคัญ</h4>
+      <table class="ad-levels"><tbody>${a.guidance.levels.map((x) => `<tr><td>${esc(x.label)}</td><td class="r"><b>${esc(x.text)}</b></td><td class="r muted">${x.diff ? esc(x.diff) : ''}</td></tr>`).join('')}</tbody></table>
+    </section>
+
+    <section>
+      <h4>คะแนนราคา <b>${a.priceScore}</b>/100</h4>
+      ${partsTableHtml(a.priceParts)}
+    </section>
+
+    <section>
+      <h4>คะแนนพื้นฐาน &amp; ข่าว ${a.fundScore != null ? `<b>${a.fundScore}</b>/100` : '<span class="muted">— ไม่นับ</span>'}</h4>
+      ${a.fundScore != null && a.fundCoverage < 100 ? `<p class="muted small">คิดจากส่วนที่มีข้อมูล ${a.fundCoverage} จาก 100 แล้วเทียบเป็น 100</p>` : ''}
+      ${partsTableHtml(a.fundParts)}
+    </section>
+
+    ${a.notes.length ? `<section><h4>ข้อสังเกตเพิ่มเติม</h4><ul class="an-reasons">${a.notes.map((r) => `<li class="r-${r.tone}">${esc(r.text)}</li>`).join('')}</ul></section>` : ''}
+
+    <section><h4>ความสนใจ</h4>${interestHtml(a.interest)}<p class="muted small">ความสนใจแสดงเป็นข้อมูลประกอบ ไม่ได้นำมาคิดคะแนน</p></section>
+    <section><h4>ข่าวล่าสุด</h4>${newsListHtml(a.news, 8)}</section>
+
+    <p class="muted small">ราคาอัปเดต ${prices.updatedAt() ? esc(thDateTime(prices.updatedAt())) : '—'} · ข่าว/พื้นฐาน ${prices.insightsUpdatedAt() ? esc(thDateTime(prices.insightsUpdatedAt())) : '—'} · สูตรอัตโนมัติ <b>ไม่ใช่คำแนะนำการลงทุน</b></p>
+    ${canAdd ? `<button class="btn primary wide" data-act="sym-add" data-sym="${esc(sym)}">＋ เพิ่ม ${esc(sym)} เข้าพอร์ต</button>` : ''}
+    <div class="sheet-actions ${sid ? '' : 'one'}">${sid && stockById(sid) ? `<button class="btn ghost" data-act="stock-open" data-id="${sid}">‹ กลับหน้าหุ้น</button>` : ''}<button class="btn ghost" data-act="sheet-cancel">ปิด</button></div>`);
+}
+
+// ---------- แผนงบ ----------
 // หุ้นที่อยู่ในขอบเขตของแผน (ทั้งพอร์ต / กลุ่มเดียว)
 function planStocks() {
   const plan = D().plan || store.defaultPlan();
   const scope = plan.scope !== 'all' && groupById(plan.scope) ? plan.scope : 'all'; // กลุ่มถูกลบ → ทั้งพอร์ต
   const list = scope === 'all' ? groupsSorted().flatMap((g) => stocksOf(g.id)) : stocksOf(scope);
-  return list.map((s) => ({ id: s.id, s, a: analysisOf(s) }));
+  return list.map((s) => ({ id: s.id, s, a: analysisOf(s), total: stockTotal(s) }));
 }
+
+const PLAN_METHODS = [
+  ['equal', 'เท่ากันทุกตัว'],
+  ['balance', 'เติมตัวที่ซื้อน้อย'],
+  ['score', 'ถ่วงตามคะแนน'],
+];
+const PLAN_HINT = {
+  equal: 'แบ่งงบเท่ากันทุกตัว',
+  balance: 'เติมเงินให้ตัวที่ยอดซื้อรวมน้อยที่สุดก่อน จนเท่าตัวถัดไป แล้วไล่ขึ้นไป — ให้แต่ละตัวมียอดใกล้เคียงกัน (พอร์ตสมดุลขึ้น)',
+  score: 'ตัวคะแนนสูงได้เงินมากกว่า ตัวคะแนนต่ำได้น้อยกว่า',
+};
 
 function planResultsHtml() {
   const plan = D().plan || store.defaultPlan();
   const items = planStocks();
   if (!items.length) return '<p class="muted small">ยังไม่มีหุ้นในขอบเขตนี้</p>';
-  if (!(plan.budget > 0)) return '<p class="muted small">ใส่งบลงทุนด้านบน แล้วระบบจะแบ่งให้ทุกตัว</p>';
+  if (!(plan.budget > 0)) return `<p class="muted small">${esc(PLAN_HINT[plan.method] || '')} — ใส่งบลงทุนด้านบน แล้วระบบจะแบ่งให้</p>`;
   const alloc = analysis.allocate(items, plan.budget, { method: plan.method, excludeReview: plan.excludeReview });
   const rows = items
-    .map(({ id, s, a }) => {
+    .map(({ id, s, a, total }) => {
       const amt = alloc.get(id) || 0;
       const skipped = plan.excludeReview && a && a.level === 'review';
       return `
       <li class="${a && a.level === 'review' ? 'flagged' : ''}">
-        <span class="pl-sym"><b>${esc(s.symbol)}</b>${levelBadge(a)}</span>
+        <span class="pl-sym"><b>${esc(s.symbol)}</b>${levelBadge(a)}${plan.method === 'balance' ? `<small class="muted">ซื้อแล้ว ${fmtShort(Math.round(total))}</small>` : ''}</span>
         <span class="pl-amt">${skipped ? '<small class="muted">ไม่ใส่เงิน</small>' : `${fmtShort(amt)} <small>บาท</small>`}</span>
-        ${a && a.level === 'review' ? `<span class="pl-note">⚠ ${esc(analysis.LEVELS.review.advice)}</span>` : ''}
+        ${a && a.level === 'review' ? `<span class="pl-note">⚠ ${esc(a.guidance.title)}</span>` : ''}
       </li>`;
     })
     .join('');
   const sum = [...alloc.values()].reduce((x, y) => x + y, 0);
   const nReview = items.filter((x) => x.a && x.a.level === 'review').length;
   return `
+    <p class="muted small">${esc(PLAN_HINT[plan.method] || '')}</p>
     <ul class="plan-list">${rows}</ul>
     <div class="confirm-total"><span>รวม ${items.length} ตัว${nReview ? ` · ⚠ ควรพิจารณา ${nReview} ตัว` : ''}</span><b>${fmtShort(sum)} บาท</b></div>
     <button class="btn primary wide" data-act="plan-apply">ใส่ยอดลงช่อง "รอบล่าสุด" ในหน้าพอร์ต</button>
@@ -551,36 +717,36 @@ function renderAnalysis() {
   if (!prices.ready()) return '<div class="card empty"><div class="empty-ic">⏳</div><p>กำลังโหลดราคา… (ต้องมีเน็ตครั้งแรก)</p></div>';
   const plan = D().plan || store.defaultPlan();
   const all = groups.flatMap((g) => stocksOf(g.id).map((s) => ({ s, g, a: analysisOf(s) })));
+  recordScores(all);
   const flagged = all.filter((x) => x.a && x.a.level === 'review');
+  const mixedList = all.filter((x) => x.a && x.a.mixed && x.a.level !== 'review');
+
+  // กระจุกตัว: หุ้นตัวไหนเกิน 25% ของยอดซื้อรวมทั้งพอร์ต
+  const totalAll = all.reduce((a, x) => a + stockTotal(x.s), 0);
+  const heavy = all.length >= 4 && totalAll > 0 ? all.filter((x) => stockTotal(x.s) / totalAll > 0.25) : [];
 
   const card = ({ s, g, a }) => {
     if (!a) return `<div class="an-card"><div class="an-head"><b>${esc(s.symbol)}</b><span class="muted small">ไม่มีข้อมูลราคา</span></div></div>`;
     return `
-    <details class="an-card lvb-${a.level}" style="--gc:${esc(g.color)}">
-      <summary>
-        <div class="an-head">
-          <span class="an-sym"><i class="dot"></i><b>${esc(s.symbol)}</b><small>${esc(s.description || '')}</small></span>
-          <span class="an-score"><span><b>${a.score}</b><small>/100</small></span>${a.fundScore != null ? `<em>ราคา ${a.priceScore} · พื้นฐาน ${a.fundScore}</em>` : '<em>คะแนนราคา</em>'}</span>
-        </div>
-        <div class="an-bar"><i style="width:${a.score}%"></i></div>
-        <div class="an-sub">${levelBadge(a)}<span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span>${a.short ? '<span class="muted small">ข้อมูลน้อย</span>' : ''}<span class="an-more muted small">เหตุผล ▾</span></div>
-      </summary>
-      <p class="an-advice">${esc(analysis.LEVELS[a.level].advice)}</p>
-      <h5>ราคา &amp; แนวโน้ม</h5>
-      <ul class="an-reasons">${a.reasons.map((r) => `<li class="r-${r.tone}">${esc(r.text)}</li>`).join('')}</ul>
-      ${a.fundReasons.length ? `<h5>การเติบโต · นักวิเคราะห์ · โทนข่าว</h5><ul class="an-reasons">${a.fundReasons.map((r) => `<li class="r-${r.tone}">${esc(r.text)}</li>`).join('')}</ul>` : '<p class="muted small">ไม่มีข้อมูลงบ/นักวิเคราะห์ (เช่น ETF) — ใช้คะแนนราคาอย่างเดียว</p>'}
-      <h5>ความสนใจ</h5>
-      ${interestHtml(a.interest)}
-      <h5>ข่าวล่าสุด</h5>
-      ${newsListHtml(a.news, 6)}
-    </details>`;
+    <button class="an-card lvb-${a.level}" data-act="an-open" data-sym="${esc(s.symbol.toUpperCase())}" data-sid="${s.id}" style="--gc:${esc(g.color)}">
+      <div class="an-head">
+        <span class="an-sym"><i class="dot"></i><b>${esc(s.symbol)}</b><small>${esc(s.description || '')}</small></span>
+        <span class="an-score"><span><b>${a.score}</b><small>/100</small></span>${scoreChangeHtml(s.symbol, a.score)}</span>
+      </div>
+      <div class="an-bar"><i style="width:${a.score}%"></i></div>
+      <div class="an-sub">${levelBadge(a)}<span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span>${a.mixed ? '<span class="an-mixed">⚖ สัญญาณขัดกัน</span>' : ''}${a.confidence.level === 'low' ? '<span class="muted small">ข้อมูลน้อย</span>' : ''}</div>
+      <div class="an-guide-line">${esc(a.guidance.title)}</div>
+      <div class="an-foot muted small"><span>ราคา ${a.priceScore}${a.fundScore != null ? ` · พื้นฐาน ${a.fundScore}` : ' · ใช้คะแนนราคา'}</span><span>รายละเอียด ›</span></div>
+    </button>`;
   };
 
   return `
   ${staleWarn()}
   <div class="banner info-banner">
-    <span>วิเคราะห์จาก<b>ราคาย้อนหลัง</b> + <b>การเติบโต/นักวิเคราะห์/โทนข่าว</b> ด้วยสูตรอัตโนมัติ — ข่าวประเมินจากหัวข่าวคร่าวๆ ไม่ได้อ่านเนื้อหา ใช้ประกอบการตัดสินใจ <b>ไม่ใช่คำแนะนำการลงทุน</b></span>
+    <span>วิเคราะห์ด้วยสูตรอัตโนมัติจาก<b>ราคาย้อนหลัง</b> + <b>การเติบโต/นักวิเคราะห์/โทนข่าว</b> — โทนข่าวประเมินจากหัวข่าวคร่าวๆ ใช้ประกอบการตัดสินใจ <b>ไม่ใช่คำแนะนำการลงทุน</b> · แตะหุ้นเพื่อดูคะแนนแยกส่วนและแนวทาง</span>
   </div>
+
+  ${heavy.length ? `<div class="banner heavy-banner"><span>⚖ พอร์ตกระจุกตัว: ${heavy.map((x) => `<b>${esc(x.s.symbol)}</b> ${Math.round((100 * stockTotal(x.s)) / totalAll)}%`).join(', ')} ของยอดซื้อรวม — ถ้าตัวนี้ร่วงจะกระทบทั้งพอร์ต ลองใช้แผน "เติมตัวที่ซื้อน้อย"</span></div>` : ''}
 
   <section class="card plan-card">
     <h3>วางแผนงบลงทุน</h3>
@@ -594,9 +760,8 @@ function renderAnalysis() {
           </select>
         </label>
       </div>
-      <div class="seg" role="group" aria-label="วิธีแบ่งงบ">
-        <button type="button" class="${plan.method === 'equal' ? 'on' : ''}" data-act="plan-method" data-id="equal">เท่ากันทุกตัว</button>
-        <button type="button" class="${plan.method === 'score' ? 'on' : ''}" data-act="plan-method" data-id="score">ถ่วงตามคะแนน</button>
+      <div class="seg seg3" role="group" aria-label="วิธีแบ่งงบ">
+        ${PLAN_METHODS.map(([k, l]) => `<button type="button" class="${plan.method === k ? 'on' : ''}" data-act="plan-method" data-id="${k}">${l}</button>`).join('')}
       </div>
       <label class="check-line"><input type="checkbox" name="excludeReview" ${plan.excludeReview ? 'checked' : ''}> ไม่ใส่เงินในตัว 🔴 ควรพิจารณา</label>
     </form>
@@ -606,8 +771,15 @@ function renderAnalysis() {
   ${flagged.length ? `
   <section class="card review-card">
     <h3>⚠ ควรพิจารณา (${flagged.length})</h3>
-    <p class="muted small">แนวโน้มอ่อนแอต่อเนื่อง — ลองทบทวนว่ายังเชื่อในหุ้นตัวนี้ไหม ถือต่อ ลด หรือขาย แล้วดูข่าว/งบการเงินประกอบก่อนตัดสินใจ</p>
+    <p class="muted small">แนวโน้มอ่อนแอชัดเจน — ทบทวนว่ายังเชื่อในหุ้นตัวนี้ไหม ถือต่อ ลด หรือขาย แล้วอ่านข่าวประกอบก่อนตัดสินใจ</p>
     ${flagged.map(card).join('')}
+  </section>` : ''}
+
+  ${mixedList.length ? `
+  <section class="card mixed-card">
+    <h3>⚖ สัญญาณขัดกัน (${mixedList.length})</h3>
+    <p class="muted small">ราคากับพื้นฐาน/นักวิเคราะห์ไปคนละทาง — เป็นได้ทั้งโอกาสและความเสี่ยง ควรอ่านข่าวประกอบ</p>
+    ${mixedList.map(card).join('')}
   </section>` : ''}
 
   ${groups.map((g) => {
@@ -623,17 +795,16 @@ function renderAnalysis() {
   <details class="card an-help">
     <summary><b>คะแนนคิดยังไง</b> <span class="muted small">▾</span></summary>
     <ul class="muted small">
-      <li><b>แนวโน้ม 30%</b> — ราคาเทียบเส้นค่าเฉลี่ย 10 และ 40 สัปดาห์ (~50 และ ~200 วัน) และทิศของเส้นยาว</li>
-      <li><b>โมเมนตัม 25%</b> — ผลตอบแทน 3 เดือน และ 1 ปี</li>
-      <li><b>เติบโตระยะยาว 20%</b> — ผลตอบแทนเฉลี่ยต่อปีย้อนหลังสูงสุด 5 ปี</li>
-      <li><b>การย่อตัว 15%</b> — ห่างจากจุดสูงสุดรอบ 1 ปีแค่ไหน</li>
-      <li><b>ความผันผวน 10%</b> — ยิ่งขึ้นลงแรง คะแนนส่วนนี้ยิ่งน้อย</li>
-      <li><b>คะแนนราคา</b> = 5 ข้อข้างบนรวมกัน</li>
-      <li><b>คะแนนพื้นฐาน &amp; ข่าว</b> = การเติบโตของรายได้/กำไร 35% · ความเห็นนักวิเคราะห์ 35% · ราคาเป้าหมาย 15% · โทนหัวข่าว 15% (ใช้เฉพาะส่วนที่มีข้อมูล)</li>
-      <li><b>คะแนนรวม</b> = ราคา 65% + พื้นฐาน &amp; ข่าว 35% · ETF/ไม่มีข้อมูลงบ = ใช้คะแนนราคาอย่างเดียว</li>
-      <li><b>ความสนใจ</b> (จำนวนข่าว, คนเข้าดู Wikipedia) แสดงเป็นข้อมูลประกอบ ไม่ได้นำมาคิดคะแนน</li>
+      <li><b>คะแนนราคา</b> (100) = แนวโน้ม 30 · โมเมนตัม 25 · เติบโตระยะยาว 20 · การย่อตัวจากจุดสูงสุด 15 · ความผันผวน 10</li>
+      <li><b>คะแนนพื้นฐาน &amp; ข่าว</b> (100) = การเติบโตของรายได้/กำไร 35 · นักวิเคราะห์ 35 · ราคาเป้าหมาย 15 · โทนหัวข่าว 15 — คิดจากส่วนที่มีข้อมูล แล้วเทียบเป็น 100</li>
+      <li><b>คะแนนรวม</b> = ราคา 50% + พื้นฐาน &amp; ข่าว 50% · ETF/ไม่มีข้อมูลงบ = ใช้คะแนนราคาอย่างเดียว</li>
+      <li>เกณฑ์นักวิเคราะห์/ราคาเป้าหมายตั้งไว้เข้ม เพราะนักวิเคราะห์มักแนะนำ "ซื้อ" และตั้งเป้าสูงกว่าราคาจริงเกือบทุกตัว</li>
       <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 ควรพิจารณา = คะแนนรวม &lt; 28 · หรือคะแนนราคา &lt; 25 · หรือขาลงที่ย่อตัวเกิน 35% (และพื้นฐานไม่แข็งแรงมาก)</li>
-      <li>ราคาอัปเดตทุก ~3 ชั่วโมง · ข่าว/พื้นฐาน/ความสนใจอัปเดตวันละครั้ง${prices.insightsUpdatedAt() ? ` (ล่าสุด ${esc(thDateTime(prices.insightsUpdatedAt()))})` : ''} · ที่มา Yahoo Finance, Google News, Wikipedia</li>
+      <li>⚖ สัญญาณขัดกัน = ราคาอ่อน (&lt; 40 หรือขาลงที่ย่อตัวลึก) แต่พื้นฐานดี (≥ 70) · หรือราคาแรง (≥ 60) แต่พื้นฐานอ่อน (≤ 35)</li>
+      <li><b>ความสนใจ</b> (จำนวนข่าว, คนเข้าดู Wikipedia) แสดงเป็นข้อมูลประกอบ ไม่ได้นำมาคิดคะแนน</li>
+      <li>ระบบจำคะแนนวันละครั้ง เพื่อแสดงว่าดีขึ้น/แย่ลงจาก 7 และ 30 วันก่อน</li>
+      <li>ราคาอัปเดตทุก ~3 ชั่วโมง · ข่าว/พื้นฐานวันละครั้ง${prices.insightsUpdatedAt() ? ` (ล่าสุด ${esc(thDateTime(prices.insightsUpdatedAt()))})` : ''} · ที่มา Yahoo Finance, Google News, Wikipedia</li>
+      <li>ข้อจำกัด: ไม่รู้ราคาที่คุณซื้อจริง/จำนวนหุ้น จึงไม่ได้ดูกำไร-ขาดทุนของคุณ · โทนข่าวดูจากคำในหัวข่าว ไม่ได้อ่านเนื้อหา</li>
     </ul>
   </details>`;
 }
@@ -992,7 +1163,7 @@ function stockSheet(s, gid, prefill = null) {
         <button class="btn danger-ghost small" data-act="stock-del" data-id="${s.id}">🗑 ลบหุ้นนี้</button>
       </div>`;
   }
-  const chartHtml = isNew ? '' : chartBox(s.symbol, s.id) + sheetNewsHtml(s.symbol);
+  const chartHtml = isNew ? '' : chartBox(s.symbol, s.id);
   openSheet(`
     <h3>${isNew ? 'เพิ่มหุ้น' : esc(s.symbol)}</h3>
     ${chartHtml}
@@ -1009,7 +1180,8 @@ function stockSheet(s, gid, prefill = null) {
         <button type="submit" class="btn primary">บันทึก</button>
       </div>
     </form>
-    ${extra}`);
+    ${extra}
+    ${isNew ? '' : sheetNewsHtml(s.symbol, s.id)}`);
   attachCharts($('#sheet-root'));
 }
 
@@ -1400,8 +1572,11 @@ document.addEventListener('click', async (e) => {
       render();
       window.scrollTo(0, 0);
       break;
+    case 'an-open':
+      openAnalysisSheet(el.dataset.sym, el.dataset.sid || null);
+      break;
     case 'plan-method':
-      D().plan = { ...(D().plan || store.defaultPlan()), method: id === 'score' ? 'score' : 'equal' };
+      D().plan = { ...(D().plan || store.defaultPlan()), method: ['equal', 'score', 'balance'].includes(id) ? id : 'equal' };
       commitSoon();
       el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
       updatePlanResults();
@@ -1664,6 +1839,13 @@ document.addEventListener('click', async (e) => {
 // ช่องกรอกเงินรอบนี้ — อัปเดตเฉพาะปุ่มบันทึกของกลุ่ม ไม่ render ใหม่ทั้งหน้า (กันคีย์บอร์ดหุบ)
 document.addEventListener('input', (e) => {
   const inp = e.target;
+  // ค้นหาหุ้นน่าสนใจ: วาดใหม่เฉพาะรายการ (ไม่ render ทั้งหน้า กันคีย์บอร์ดหุบ)
+  if (inp.matches('input.watch-q')) {
+    state.watchQ = inp.value;
+    const box = document.getElementById('watch-list');
+    if (box && state.watch.data) box.innerHTML = watchListHtml(state.watch.data);
+    return;
+  }
   // แผนงบ: พิมพ์งบ → คำนวณใหม่ทันที (ไม่ render ทั้งหน้า กันคีย์บอร์ดหุบ)
   if (inp.matches('form[data-form="plan"] [name="budget"]')) {
     D().plan = { ...(D().plan || store.defaultPlan()), budget: parseNum(inp.value) };

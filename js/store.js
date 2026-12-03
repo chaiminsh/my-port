@@ -7,7 +7,7 @@ const DATA_PREFIX = 'myport:data:';
 export const defaultPlan = () => ({ budget: 0, scope: 'all', method: 'equal', excludeReview: false });
 
 export function emptyData() {
-  return { version: 1, groups: [], stocks: [], purchases: [], drafts: {}, checks: {}, plan: defaultPlan(), lastExport: null };
+  return { version: 1, groups: [], stocks: [], purchases: [], drafts: {}, checks: {}, plan: defaultPlan(), scoreLog: {}, lastExport: null };
 }
 
 export function uid(prefix = 'id') {
@@ -105,7 +105,15 @@ export function normalize(d) {
   }
   if (d.plan && typeof d.plan === 'object') {
     const scope = d.plan.scope === 'all' ? 'all' : gmap.get(String(d.plan.scope ?? '')) || 'all';
-    out.plan = { budget: num(d.plan.budget), scope, method: d.plan.method === 'score' ? 'score' : 'equal', excludeReview: d.plan.excludeReview === true };
+    out.plan = { budget: num(d.plan.budget), scope, method: ['score', 'balance'].includes(d.plan.method) ? d.plan.method : 'equal', excludeReview: d.plan.excludeReview === true };
+  }
+  // scoreLog = { SYMBOL: [[วัน, คะแนน], ...] } — ประวัติคะแนนวิเคราะห์ วันละ 1 ค่า (เก็บ 180 วัน)
+  if (d.scoreLog && typeof d.scoreLog === 'object') {
+    for (const [k, arr] of Object.entries(d.scoreLog)) {
+      if (k.length < 1 || k.length > 16 || !Array.isArray(arr)) continue;
+      const clean = arr.filter((e) => Array.isArray(e) && Number.isInteger(e[0]) && Number.isFinite(e[1]) && e[1] >= 0 && e[1] <= 100).slice(-180).map((e) => [e[0], Math.round(e[1])]);
+      if (clean.length) out.scoreLog[k] = clean;
+    }
   }
   out.lastExport = isDate(d.lastExport) ? d.lastExport : null;
   return out;

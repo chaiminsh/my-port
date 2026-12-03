@@ -2,6 +2,7 @@
   "note": "รายชื่อที่ GitHub Actions ดึงราคา · owned = หุ้นในพอร์ตที่ใช้อยู่ · watch = แท็บหุ้นน่าสนใจ (แยกหมวด) · macro = ทอง/ค่าเงิน/คริปโต · ใช้ชื่อแบบ Yahoo เช่น BRK-B",
   "owned": ["TSLA", "AAPL", "NVDA", "GOOGL", "QQQ", "CRWD", "PLTR", "TSM", "IONQ", "ISRG", "NEE", "TER", "SPCX", "AMZN", "ASML"],
   "watch": [
+    { "cat": "IPO ใหม่", "symbols": ["ANT"] },
     { "cat": "Big Tech", "symbols": ["AAPL", "MSFT", "GOOGL", "AMZN", "META", "NVDA", "TSLA", "NFLX", "ORCL", "ADBE", "CRM"] },
     { "cat": "AI & เซมิคอนดักเตอร์", "symbols": ["AVGO", "AMD", "TSM", "ASML", "ARM", "MU", "QCOM", "INTC", "TXN", "SMCI", "TER"] },
     { "cat": "ซอฟต์แวร์ & ไซเบอร์", "symbols": ["PLTR", "CRWD", "PANW", "SNOW", "NET", "DDOG", "SHOP", "UBER", "ABNB"] },
