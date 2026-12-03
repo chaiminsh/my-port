@@ -3,8 +3,11 @@
 
 const DATA_PREFIX = 'myport:data:';
 
+// แผนงบในแท็บวิเคราะห์: งบ (บาท), ขอบเขต ('all' หรือ id กลุ่ม), วิธีแบ่ง, ไม่ใส่เงินตัว 'ควรพิจารณา'
+export const defaultPlan = () => ({ budget: 0, scope: 'all', method: 'equal', excludeReview: false });
+
 export function emptyData() {
-  return { version: 1, groups: [], stocks: [], purchases: [], drafts: {}, checks: {}, lastExport: null };
+  return { version: 1, groups: [], stocks: [], purchases: [], drafts: {}, checks: {}, plan: defaultPlan(), lastExport: null };
 }
 
 export function uid(prefix = 'id') {
@@ -99,6 +102,10 @@ export function normalize(d) {
       const sid = smap.get(k);
       if (sid && isMonthKey(mk)) out.checks[sid] = mk;
     }
+  }
+  if (d.plan && typeof d.plan === 'object') {
+    const scope = d.plan.scope === 'all' ? 'all' : gmap.get(String(d.plan.scope ?? '')) || 'all';
+    out.plan = { budget: num(d.plan.budget), scope, method: d.plan.method === 'score' ? 'score' : 'equal', excludeReview: d.plan.excludeReview === true };
   }
   out.lastExport = isDate(d.lastExport) ? d.lastExport : null;
   return out;

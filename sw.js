@@ -1,6 +1,6 @@
 // sw.js — เก็บไฟล์แอปไว้ในเครื่อง ให้เปิดได้แม้ไม่มีเน็ต
 // เปลี่ยน VERSION ทุกครั้งที่อัปเดตไฟล์แอป → มือถือจะเห็นปุ่ม "อัปเดต"
-const VERSION = 'myport-v1.8.0';
+const VERSION = 'myport-v1.9.0';
 const ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS = [
   './js/auth.js',
   './js/prices.js',
   './js/chart.js',
+  './js/analysis.js',
   './data/prices.json',
   './manifest.webmanifest',
   './icons/icon-192.png',

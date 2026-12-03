@@ -2,9 +2,10 @@
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as prices from './prices.js';
+import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -122,6 +123,7 @@ function commitSoon() {
 /* ---------- icons ---------- */
 const ICON = {
   port: '<svg viewBox="0 0 24 24"><path d="M12 3v9h9A9 9 0 1 1 12 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15V3.5Z" fill="currentColor"/></svg>',
+  analysis: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 8.5l-2 5-5 2 2-5z" fill="currentColor"/></svg>',
   history: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
   chart: '<svg viewBox="0 0 24 24"><path d="M3 20h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M4 16l5-5 4 3 7-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   settings: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>',
@@ -172,7 +174,7 @@ function render() {
   if (!state.user) return renderLogin();
   if (state.filter !== 'all' && !groupById(state.filter)) state.filter = 'all';
   const body =
-    state.tab === 'history' ? renderHistory() : state.tab === 'settings' ? renderSettings() : state.tab === 'chart' ? renderCharts() : renderPort();
+    state.tab === 'history' ? renderHistory() : state.tab === 'settings' ? renderSettings() : state.tab === 'chart' ? renderCharts() : state.tab === 'analysis' ? renderAnalysis() : renderPort();
   $('#app').innerHTML = `
   <div class="shell">
     <header class="top">
@@ -184,7 +186,7 @@ function render() {
     </header>
     <main class="main">${body}</main>
     <nav class="tabbar">
-      ${[['port', 'พอร์ต'], ['chart', 'กราฟ'], ['history', 'ประวัติ'], ['settings', 'ตั้งค่า']]
+      ${[['port', 'พอร์ต'], ['chart', 'กราฟ'], ['analysis', 'วิเคราะห์'], ['history', 'ประวัติ'], ['settings', 'ตั้งค่า']]
         .map(([k, label]) => `<button class="${state.tab === k ? 'on' : ''}" data-act="tab" data-id="${k}">${ICON[k]}<span>${label}</span></button>`)
         .join('')}
     </nav>
@@ -437,13 +439,140 @@ function openSymbolSheet(sym) {
 function refreshPrices() {
   if (!state.user) return;
   refreshChartBox();
-  if (!document.activeElement?.matches('input, select, textarea') && (state.tab === 'port' || state.tab === 'chart')) render();
+  if (!document.activeElement?.matches('input, select, textarea') && (state.tab === 'port' || state.tab === 'chart' || state.tab === 'analysis')) render();
 }
 function refreshChartBox() {
   const box = $('#sheet-root .chart-box');
   if (!box) return;
   box.innerHTML = chartBoxInner(box.dataset.sym, box.dataset.sid || null);
   attachCharts(box);
+}
+
+/* ---------- วิเคราะห์ ---------- */
+const DIR_TEXT = { up: '↗ ขาขึ้น', down: '↘ ขาลง', side: '→ ไซด์เวย์' };
+const analysisOf = (s) => (prices.ready() ? analysis.analyze(s.symbol.toUpperCase(), prices.info(s.symbol), prices.updatedAt() || '') : null);
+const levelBadge = (a) => (a ? `<span class="lv lv-${a.level}">${analysis.LEVELS[a.level].icon} ${analysis.LEVELS[a.level].label}</span>` : '<span class="lv">ไม่มีข้อมูล</span>');
+
+// หุ้นที่อยู่ในขอบเขตของแผน (ทั้งพอร์ต / กลุ่มเดียว)
+function planStocks() {
+  const plan = D().plan || store.defaultPlan();
+  const scope = plan.scope !== 'all' && groupById(plan.scope) ? plan.scope : 'all'; // กลุ่มถูกลบ → ทั้งพอร์ต
+  const list = scope === 'all' ? groupsSorted().flatMap((g) => stocksOf(g.id)) : stocksOf(scope);
+  return list.map((s) => ({ id: s.id, s, a: analysisOf(s) }));
+}
+
+function planResultsHtml() {
+  const plan = D().plan || store.defaultPlan();
+  const items = planStocks();
+  if (!items.length) return '<p class="muted small">ยังไม่มีหุ้นในขอบเขตนี้</p>';
+  if (!(plan.budget > 0)) return '<p class="muted small">ใส่งบลงทุนด้านบน แล้วระบบจะแบ่งให้ทุกตัว</p>';
+  const alloc = analysis.allocate(items, plan.budget, { method: plan.method, excludeReview: plan.excludeReview });
+  const rows = items
+    .map(({ id, s, a }) => {
+      const amt = alloc.get(id) || 0;
+      const skipped = plan.excludeReview && a && a.level === 'review';
+      return `
+      <li class="${a && a.level === 'review' ? 'flagged' : ''}">
+        <span class="pl-sym"><b>${esc(s.symbol)}</b>${levelBadge(a)}</span>
+        <span class="pl-amt">${skipped ? '<small class="muted">ไม่ใส่เงิน</small>' : `${fmtShort(amt)} <small>บาท</small>`}</span>
+        ${a && a.level === 'review' ? `<span class="pl-note">⚠ ${esc(analysis.LEVELS.review.advice)}</span>` : ''}
+      </li>`;
+    })
+    .join('');
+  const sum = [...alloc.values()].reduce((x, y) => x + y, 0);
+  const nReview = items.filter((x) => x.a && x.a.level === 'review').length;
+  return `
+    <ul class="plan-list">${rows}</ul>
+    <div class="confirm-total"><span>รวม ${items.length} ตัว${nReview ? ` · ⚠ ควรพิจารณา ${nReview} ตัว` : ''}</span><b>${fmtShort(sum)} บาท</b></div>
+    <button class="btn primary wide" data-act="plan-apply">ใส่ยอดลงช่อง "รอบล่าสุด" ในหน้าพอร์ต</button>
+    <p class="muted small">ปุ่มนี้แค่ใส่ตัวเลขให้ — ยังต้องติ๊ก ☐ และกดบันทึกในหน้าพอร์ตเองเหมือนเดิม</p>`;
+}
+
+function renderAnalysis() {
+  const groups = groupsSorted();
+  if (!D().stocks.length) return `<div class="card empty"><div class="empty-ic">🧭</div><h3>ยังไม่มีหุ้น</h3><p>เพิ่มกลุ่มและหุ้นในหน้าพอร์ตก่อน แล้วระบบจะวิเคราะห์ให้</p></div>`;
+  if (!prices.ready()) return '<div class="card empty"><div class="empty-ic">⏳</div><p>กำลังโหลดราคา… (ต้องมีเน็ตครั้งแรก)</p></div>';
+  const plan = D().plan || store.defaultPlan();
+  const all = groups.flatMap((g) => stocksOf(g.id).map((s) => ({ s, g, a: analysisOf(s) })));
+  const flagged = all.filter((x) => x.a && x.a.level === 'review');
+
+  const card = ({ s, g, a }) => {
+    if (!a) return `<div class="an-card"><div class="an-head"><b>${esc(s.symbol)}</b><span class="muted small">ไม่มีข้อมูลราคา</span></div></div>`;
+    return `
+    <details class="an-card lvb-${a.level}" style="--gc:${esc(g.color)}">
+      <summary>
+        <div class="an-head">
+          <span class="an-sym"><i class="dot"></i><b>${esc(s.symbol)}</b><small>${esc(s.description || '')}</small></span>
+          <span class="an-score"><b>${a.score}</b><small>/100</small></span>
+        </div>
+        <div class="an-bar"><i style="width:${a.score}%"></i></div>
+        <div class="an-sub">${levelBadge(a)}<span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span>${a.short ? '<span class="muted small">ข้อมูลน้อย</span>' : ''}<span class="an-more muted small">เหตุผล ▾</span></div>
+      </summary>
+      <p class="an-advice">${esc(analysis.LEVELS[a.level].advice)}</p>
+      <ul class="an-reasons">${a.reasons.map((r) => `<li class="r-${r.tone}">${esc(r.text)}</li>`).join('')}</ul>
+    </details>`;
+  };
+
+  return `
+  <div class="banner info-banner">
+    <span>วิเคราะห์จาก<b>ราคาย้อนหลัง</b>เท่านั้น (แนวโน้ม โมเมนตัม การย่อตัว ความผันผวน การเติบโต) ไม่ได้ดูงบการเงินหรือข่าว — ใช้ประกอบการตัดสินใจ <b>ไม่ใช่คำแนะนำการลงทุน</b></span>
+  </div>
+
+  <section class="card plan-card">
+    <h3>วางแผนงบลงทุน</h3>
+    <form data-form="plan" class="form" novalidate>
+      <div class="row2">
+        <label>งบลงทุน (บาท)<input name="budget" inputmode="decimal" value="${plan.budget || ''}" placeholder="เช่น 5000"></label>
+        <label>ขอบเขต
+          <select name="scope">
+            <option value="all" ${plan.scope === 'all' ? 'selected' : ''}>ทั้งพอร์ต</option>
+            ${groups.map((g) => `<option value="${g.id}" ${plan.scope === g.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div class="seg" role="group" aria-label="วิธีแบ่งงบ">
+        <button type="button" class="${plan.method === 'equal' ? 'on' : ''}" data-act="plan-method" data-id="equal">เท่ากันทุกตัว</button>
+        <button type="button" class="${plan.method === 'score' ? 'on' : ''}" data-act="plan-method" data-id="score">ถ่วงตามคะแนน</button>
+      </div>
+      <label class="check-line"><input type="checkbox" name="excludeReview" ${plan.excludeReview ? 'checked' : ''}> ไม่ใส่เงินในตัว 🔴 ควรพิจารณา</label>
+    </form>
+    <div id="plan-results">${planResultsHtml()}</div>
+  </section>
+
+  ${flagged.length ? `
+  <section class="card review-card">
+    <h3>⚠ ควรพิจารณา (${flagged.length})</h3>
+    <p class="muted small">แนวโน้มอ่อนแอต่อเนื่อง — ลองทบทวนว่ายังเชื่อในหุ้นตัวนี้ไหม ถือต่อ ลด หรือขาย แล้วดูข่าว/งบการเงินประกอบก่อนตัดสินใจ</p>
+    ${flagged.map(card).join('')}
+  </section>` : ''}
+
+  ${groups.map((g) => {
+    const list = all.filter((x) => x.g.id === g.id);
+    if (!list.length) return '';
+    return `
+    <section class="card an-group" style="--gc:${esc(g.color)}">
+      <div class="cg-head"><i class="dot"></i><b>${esc(g.name)}</b><span class="muted small">คะแนน 0–100</span></div>
+      ${list.map(card).join('')}
+    </section>`;
+  }).join('')}
+
+  <details class="card an-help">
+    <summary><b>คะแนนคิดยังไง</b> <span class="muted small">▾</span></summary>
+    <ul class="muted small">
+      <li><b>แนวโน้ม 30%</b> — ราคาเทียบเส้นค่าเฉลี่ย 10 และ 40 สัปดาห์ (~50 และ ~200 วัน) และทิศของเส้นยาว</li>
+      <li><b>โมเมนตัม 25%</b> — ผลตอบแทน 3 เดือน และ 1 ปี</li>
+      <li><b>เติบโตระยะยาว 20%</b> — ผลตอบแทนเฉลี่ยต่อปีย้อนหลังสูงสุด 5 ปี</li>
+      <li><b>การย่อตัว 15%</b> — ห่างจากจุดสูงสุดรอบ 1 ปีแค่ไหน</li>
+      <li><b>ความผันผวน 10%</b> — ยิ่งขึ้นลงแรง คะแนนส่วนนี้ยิ่งน้อย</li>
+      <li>🟢 ≥ 70 น่าสะสมต่อ · ⚪ 50–69 สะสมตามปกติ · 🟡 28–49 เฝ้าระวัง · 🔴 &lt; 28 หรือขาลงที่ย่อตัวเกิน 35% ควรพิจารณา</li>
+      <li>ใช้ราคาปิดรายสัปดาห์ อัปเดตตามราคาในแอป (ทุก ~3 ชั่วโมง)</li>
+    </ul>
+  </details>`;
+}
+
+function updatePlanResults() {
+  const box = $('#plan-results');
+  if (box) box.innerHTML = planResultsHtml();
 }
 
 function renderPort() {
@@ -549,7 +678,7 @@ function renderStockRow(s) {
   return `
   <div class="srow">
     <button class="sname" data-act="stock-open" data-id="${s.id}">
-      <span class="sline"><b>${esc(s.symbol)}</b>${rowSpark(s)}</span>
+      <span class="sline"><b>${esc(s.symbol)}</b>${rowSpark(s)}${analysisOf(s)?.level === 'review' ? '<i class="flag" title="ควรพิจารณา — ดูแท็บวิเคราะห์">⚠</i>' : ''}</span>
       <small>${esc(s.description || 'แตะเพื่อแก้ไข')}</small>
     </button>
     <input class="amt ${b && !isTicked(s) && !hasDraft(s) ? 'done' : ''}" type="text" inputmode="decimal" enterkeyhint="done" data-sid="${s.id}" value="${d ? d : ''}" placeholder="0" aria-label="เงินที่ซื้อ ${esc(s.symbol)} รอบล่าสุด / รอบนี้">
@@ -1203,6 +1332,29 @@ document.addEventListener('click', async (e) => {
       render();
       window.scrollTo(0, 0);
       break;
+    case 'plan-method':
+      D().plan = { ...(D().plan || store.defaultPlan()), method: id === 'score' ? 'score' : 'equal' };
+      commitSoon();
+      el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el));
+      updatePlanResults();
+      break;
+    case 'plan-apply': {
+      const plan = D().plan || store.defaultPlan();
+      const items = planStocks();
+      const alloc = analysis.allocate(items, plan.budget, { method: plan.method, excludeReview: plan.excludeReview });
+      let n = 0;
+      for (const { id } of items) {
+        setDraft(id, alloc.get(id) || 0);
+        if (alloc.get(id)) n++;
+      }
+      commit();
+      state.tab = 'port';
+      state.filter = plan.scope === 'all' ? 'all' : plan.scope;
+      render();
+      window.scrollTo(0, 0);
+      toast(`ใส่ยอดให้ ${n} ตัวแล้ว — ติ๊ก ☐ ตัวที่ซื้อ แล้วกดบันทึก`, { ms: 5000 });
+      break;
+    }
     case 'period':
       state.period = id;
       render();
@@ -1444,6 +1596,13 @@ document.addEventListener('click', async (e) => {
 // ช่องกรอกเงินรอบนี้ — อัปเดตเฉพาะปุ่มบันทึกของกลุ่ม ไม่ render ใหม่ทั้งหน้า (กันคีย์บอร์ดหุบ)
 document.addEventListener('input', (e) => {
   const inp = e.target;
+  // แผนงบ: พิมพ์งบ → คำนวณใหม่ทันที (ไม่ render ทั้งหน้า กันคีย์บอร์ดหุบ)
+  if (inp.matches('form[data-form="plan"] [name="budget"]')) {
+    D().plan = { ...(D().plan || store.defaultPlan()), budget: parseNum(inp.value) };
+    commitSoon();
+    updatePlanResults();
+    return;
+  }
   if (inp.matches('form[data-form="import-code"] textarea')) {
     const err = inp.form.querySelector('.err');
     if (err) err.hidden = true;
@@ -1603,6 +1762,15 @@ document.addEventListener('submit', async (e) => {
 
 document.addEventListener('change', (e) => {
   if (e.target.id === 'import-file') onImportFile(e.target);
+  const f = e.target.closest('form[data-form="plan"]');
+  if (f && (e.target.name === 'scope' || e.target.name === 'excludeReview')) {
+    const plan = { ...(D().plan || store.defaultPlan()) };
+    if (e.target.name === 'scope') plan.scope = groupById(e.target.value) ? e.target.value : 'all';
+    else plan.excludeReview = e.target.checked;
+    D().plan = plan;
+    commitSoon();
+    updatePlanResults();
+  }
 });
 
 // บันทึกค้างทันทีเมื่อสลับแอป/ปิดหน้า
