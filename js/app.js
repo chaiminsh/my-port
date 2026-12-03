@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.12.0';
+const APP_VERSION = '1.13.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -324,18 +324,26 @@ function renderMine() {
         const loading = !ser && info && prices.needsDetail(curPeriod()[2]) && prices.detailState(s.symbol) === 'loading';
         return `
         <button class="cg-row" data-act="stock-open" data-id="${s.id}">
-          <span class="cg-name"><b>${esc(s.symbol)}</b><small>${esc(s.description || info?.name || '')}</small></span>
+          <span class="cg-name"><b>${esc(s.symbol)} ${scoreChip(s.symbol)}</b><small>${esc(s.description || info?.name || '')}</small></span>
           <span class="cg-spark">${ser ? sparkline(ser, 96, 30) : `<small class="muted">${!info ? 'ไม่มีข้อมูล' : loading ? 'กำลังโหลด…' : ''}</small>`}</span>
           <span class="cg-val">${info ? `<b class="${dirClass(v)}">${pctText(v)}</b><small>${last != null ? money(last, info.cur) : ''}</small>` : ''}</span>
         </button>`;
       }).join('')}
     </section>`;
   }
-  return html + '<p class="muted small center">แตะที่หุ้นเพื่อดูกราฟเต็ม (เลือกรายวัน / รายสัปดาห์ / รายเดือน ได้ในนั้น)</p>';
+  return html + '<p class="muted small center">ป้าย 🟢/⚪/🟡/🔴 = คะแนนวิเคราะห์ (⚖ = สัญญาณขัดกัน) · แตะที่หุ้นเพื่อดูกราฟ ข่าว และผลวิเคราะห์ละเอียด</p>';
 }
 
 // หุ้นน่าสนใจ — โหลดจากเน็ตทุกครั้งที่เปิด (เก็บไว้ 10 นาที) ไม่มีเน็ต = ไม่แสดง
-const WATCH_BASIS = [['d', 'วันนี้'], ['w', '1 สัปดาห์'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']];
+const WATCH_BASIS = [['score', 'คะแนน'], ['d', 'วันนี้'], ['w', '1 สัปดาห์'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']];
+// ป้ายคะแนนวิเคราะห์ข้างรหัสหุ้น เช่น 🟢 79 · ⚖ = สัญญาณขัดกัน · – = ข้อมูลน้อยเกินจะวิเคราะห์
+function scoreChip(sym) {
+  const a = analysisFor(sym);
+  if (!a) return '<i class="sc-chip none" title="ข้อมูลน้อยเกินจะวิเคราะห์">–</i>';
+  const L = analysis.LEVELS[a.level];
+  return `<i class="sc-chip lv-${a.level}" title="${L.label} · คะแนน ${a.score}/100${a.mixed ? ' · สัญญาณขัดกัน' : ''}">${L.icon} ${a.score}${a.mixed ? ' ⚖' : ''}</i>`;
+}
+const watchScore = (it) => analysisFor(it.s)?.score ?? -Infinity;
 const watchOffline = (why) =>
   `<div class="card empty"><div class="empty-ic">📡</div><h3>${why === 'offline' ? 'ต้องต่ออินเทอร์เน็ต' : 'โหลดข้อมูลไม่สำเร็จ'}</h3><p>หน้านี้แสดงเฉพาะตอนต่อเน็ต เพื่อให้เห็นราคาล่าสุดเสมอ</p><button class="btn ghost wide" data-act="watch-reload">ลองอีกครั้ง</button></div>`;
 // เน็ตหลุด/กลับมา ขณะเปิดแท็บหุ้นน่าสนใจ → วาดใหม่
@@ -377,11 +385,11 @@ function renderWatch() {
 
 const normQ = (q) => String(q || '').trim().toLowerCase();
 function watchRow(it, basis, mine) {
-  const v = it.chg?.[basis] ?? null;
+  const v = it.chg?.[basis === 'score' ? 'd' : basis] ?? null; // เรียงตามคะแนน → แสดง % วันนี้
   const sp = Array.isArray(it.sp) && it.sp.length > 1 ? { t: it.sp.map((_, i) => i), p: it.sp.map(Number) } : null;
   return `
         <button class="cg-row" data-act="sym-open" data-sym="${esc(it.s)}">
-          <span class="cg-name"><b>${esc(it.s)}${mine ? ' <i class="tag-mine">มีในพอร์ต</i>' : ''}</b><small>${esc(it.name || '')}</small></span>
+          <span class="cg-name"><b>${esc(it.s)} ${scoreChip(it.s)}${mine ? ' <i class="tag-mine">มีในพอร์ต</i>' : ''}</b><small>${esc(it.name || '')}</small></span>
           <span class="cg-spark">${sp ? sparkline(sp, 96, 30, { neutral: true }) : ''}</span>
           <span class="cg-val"><b class="${dirClass(v)}">${pctText(v)}</b><small>${money(Number(it.last) || 0, it.cur)}</small></span>
         </button>`;
@@ -391,7 +399,8 @@ function watchListHtml(data) {
   const owned = new Set(D().stocks.map((s) => s.symbol.toUpperCase()));
   const basis = state.watchBasis;
   const basisLabel = WATCH_BASIS.find((b) => b[0] === basis)[1];
-  const byChg = (a, b) => (b.chg?.[basis] ?? -Infinity) - (a.chg?.[basis] ?? -Infinity);
+  const sortText = basis === 'score' ? 'เรียงตามคะแนนวิเคราะห์ (ตัวเลขขวา = % วันนี้)' : `เรียงตามการเปลี่ยนแปลง${basisLabel}`;
+  const byChg = basis === 'score' ? (a, b) => watchScore(b) - watchScore(a) : (a, b) => (b.chg?.[basis] ?? -Infinity) - (a.chg?.[basis] ?? -Infinity);
   const q = normQ(state.watchQ);
   // ค้นหา: รวมทุกหมวด รวมหุ้นที่มีในพอร์ต (ติดป้าย) — ตัวที่รหัสตรงเป๊ะขึ้นก่อน
   if (q) {
@@ -410,13 +419,13 @@ function watchListHtml(data) {
     if (!hits.length)
       return `<div class="card empty"><div class="empty-ic">🔍</div><h3>ไม่พบ "${esc(state.watchQ.trim())}"</h3><p>ค้นได้เฉพาะหุ้นในรายการที่ระบบดึงราคาไว้ (${(data.cats || []).reduce((n, c) => n + (c.items || []).length, 0)} ตัว) · อยากได้ตัวไหนเพิ่ม แจ้งคนดูแลแอปให้เพิ่มรหัสหุ้น</p></div>`;
     return `
-    <p class="muted small">ผลการค้นหา ${hits.length} ตัว · เรียงตามการเปลี่ยนแปลง${esc(basisLabel)} · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>
+    <p class="muted small">ผลการค้นหา ${hits.length} ตัว · ${esc(sortText)} · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>
     <section class="card chart-group watch">
       <div class="cg-head"><b>ผลการค้นหา</b><span class="muted small">${hits.length} ตัว</span></div>
       ${hits.map((it) => watchRow(it, basis, owned.has(String(it.s).toUpperCase()))).join('')}
     </section>`;
   }
-  let html = `<p class="muted small">ไม่รวมหุ้นที่มีในพอร์ตแล้ว (ค้นหาเพื่อดูได้) · เรียงตามการเปลี่ยนแปลง${esc(basisLabel)} มากไปน้อย · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>`;
+  let html = `<p class="muted small">ไม่รวมหุ้นที่มีในพอร์ตแล้ว (ค้นหาเพื่อดูได้) · ${esc(sortText)} มากไปน้อย · ป้าย 🟢/⚪/🟡/🔴 = คะแนนวิเคราะห์ · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>`;
   for (const c of data.cats || []) {
     const items = (c.items || []).filter((it) => !owned.has(String(it.s).toUpperCase())).sort(byChg);
     if (!items.length) continue;

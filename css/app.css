@@ -496,3 +496,12 @@ button.an-card:active { background: rgba(255, 255, 255, .03); }
 .ad-override { margin: 10px 0; padding: 10px 12px; border-radius: 12px; font-size: 13px; color: #ffd0d8; background: rgba(255, 107, 129, .1); border: 1px solid rgba(255, 107, 129, .45); }
 .an-override { margin-top: 6px; font-size: 12px; color: #ffb3c0; }
 .plan-warn { margin: 6px 0 4px; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; color: #f2dcae; background: rgba(255, 176, 32, .08); border: 1px solid rgba(255, 176, 32, .35); }
+
+/* v1.13: ป้ายคะแนนในตารางหุ้นของฉัน / หุ้นน่าสนใจ */
+.sc-chip { display: inline-block; font-style: normal; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel2); color: var(--muted); vertical-align: 1px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sc-chip.lv-strong { color: var(--up); border-color: rgba(61, 220, 132, .45); background: rgba(61, 220, 132, .08); }
+.sc-chip.lv-ok { color: var(--text); }
+.sc-chip.lv-watch { color: #ffcf66; border-color: rgba(255, 176, 32, .45); background: rgba(255, 176, 32, .08); }
+.sc-chip.lv-review { color: var(--down); border-color: rgba(255, 107, 129, .5); background: rgba(255, 107, 129, .1); }
+.sc-chip.none { color: var(--dim); }
+.cg-name b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
