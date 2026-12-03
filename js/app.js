@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.14.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -20,7 +20,11 @@ const state = {
   watch: { status: 'idle', data: null, at: 0 },
   watchBasis: 'd',
   watchQ: '', // คำค้นในแท็บหุ้นน่าสนใจ
-  period: '1D', // ช่วงในแท็บหุ้นของฉัน / ทอง & ค่าเงิน (ค่าเริ่มต้น = วันนี้)
+  period: '1D',
+  mineSort: 'order', // เรียงในหุ้นของฉัน
+  mineDir: 'desc',
+  mineFlat: false,
+  watchDir: 'desc', // ทิศการเรียงในหุ้นน่าสนใจ // ช่วงในแท็บหุ้นของฉัน / ทอง & ค่าเงิน (ค่าเริ่มต้น = วันนี้)
   persisted: false,
   installPrompt: null,
 };
@@ -304,38 +308,78 @@ function syncChartToPeriod() {
   state.ranges[gran] = range;
 }
 
+// เรียงลำดับในแท็บหุ้นของฉัน: ลำดับเดิม / คะแนน / % เปลี่ยนแปลง (ช่วงที่เลือก) / ชื่อ — แตะซ้ำ = สลับทิศ · "รวมทุกกลุ่ม" = ตารางเดียว
+const MINE_SORTS = [['order', 'เดิม'], ['score', 'คะแนน'], ['chg', '% ขึ้น/ลง'], ['name', 'ชื่อ']];
+const sortArrow = (dir) => (dir === 'asc' ? ' ↑' : ' ↓');
+function mineSortChips() {
+  return `
+  <div class="sort-row" role="group" aria-label="เรียงลำดับ">
+    <span class="muted small">เรียง</span>
+    ${MINE_SORTS.map(([k, l]) => `<button class="chip ${state.mineSort === k ? 'on' : ''}" data-act="mine-sort" data-id="${k}">${l}${state.mineSort === k && k !== 'order' ? sortArrow(state.mineDir) : ''}</button>`).join('')}
+    <button class="chip ${state.mineFlat ? 'on' : ''}" data-act="mine-flat">${state.mineFlat ? '✓ ' : ''}รวมกลุ่ม</button>
+  </div>`;
+}
+// เปรียบเทียบตามที่เลือก (ค่าว่างอยู่ท้ายเสมอ)
+function mineCompare(a, b) {
+  const k = state.mineSort;
+  if (k === 'order') return a.gi - b.gi || a.s.order - b.s.order;
+  const dir = state.mineDir === 'asc' ? 1 : -1;
+  const va = k === 'score' ? a.score : k === 'chg' ? a.v : a.s.symbol.toUpperCase();
+  const vb = k === 'score' ? b.score : k === 'chg' ? b.v : b.s.symbol.toUpperCase();
+  if (va == null && vb == null) return 0;
+  if (va == null) return 1;
+  if (vb == null) return -1;
+  if (k === 'name') return dir * (va < vb ? -1 : va > vb ? 1 : 0); // ชื่อ: ↑ = A→Z
+  return dir * (va - vb);
+}
+
 function renderMine() {
   const groups = groupsSorted();
   if (!groups.length) return `<div class="card empty"><div class="empty-ic">📊</div><h3>ยังไม่มีหุ้น</h3><p>เพิ่มกลุ่มและหุ้นในหน้าพอร์ตก่อน หรือดูแท็บ "หุ้นน่าสนใจ"</p></div>`;
   const label = curPeriod()[1];
   loadForPeriod(D().stocks.map((s) => s.symbol));
-  let html = `${periodChips()}${priceNote()}`;
-  for (const g of groups) {
-    const stocks = stocksOf(g.id);
-    if (!stocks.length) continue;
-    html += `
-    <section class="card chart-group" style="--gc:${esc(g.color)}">
-      <div class="cg-head"><i class="dot"></i><b>${esc(g.name)}</b><span class="muted small">เปลี่ยนแปลง ${esc(label)}</span></div>
-      ${stocks.map((s) => {
-        const info = prices.info(s.symbol);
-        const ser = periodSeries(s.symbol);
-        const v = info ? periodChange(s.symbol, ser) : null;
-        const last = ser ? ser.p[ser.p.length - 1] : info?.q?.last;
-        const loading = !ser && info && prices.needsDetail(curPeriod()[2]) && prices.detailState(s.symbol) === 'loading';
-        return `
+  // เตรียมข้อมูลทุกแถวก่อน แล้วค่อยเรียง
+  const rows = groups.flatMap((g, gi) =>
+    stocksOf(g.id).map((s) => {
+      const info = prices.info(s.symbol);
+      const ser = periodSeries(s.symbol);
+      return { s, g, gi, info, ser, v: info ? periodChange(s.symbol, ser) : null, score: analysisFor(s.symbol)?.score ?? null };
+    })
+  );
+  const rowHtml = ({ s, g, info, ser, v }) => {
+    const last = ser ? ser.p[ser.p.length - 1] : info?.q?.last;
+    const loading = !ser && info && prices.needsDetail(curPeriod()[2]) && prices.detailState(s.symbol) === 'loading';
+    return `
         <button class="cg-row" data-act="stock-open" data-id="${s.id}">
-          <span class="cg-name"><b>${esc(s.symbol)} ${scoreChip(s.symbol)}</b><small>${esc(s.description || info?.name || '')}</small></span>
+          <span class="cg-name"><b>${state.mineFlat ? `<i class="dot" style="--gc:${esc(g.color)}"></i>` : ''}${esc(s.symbol)} ${scoreChip(s.symbol)}</b><small>${esc(s.description || info?.name || '')}</small></span>
           <span class="cg-spark">${ser ? sparkline(ser, 96, 30) : `<small class="muted">${!info ? 'ไม่มีข้อมูล' : loading ? 'กำลังโหลด…' : ''}</small>`}</span>
           <span class="cg-val">${info ? `<b class="${dirClass(v)}">${pctText(v)}</b><small>${last != null ? money(last, info.cur) : ''}</small>` : ''}</span>
         </button>`;
-      }).join('')}
+  };
+  let html = `${periodChips()}${mineSortChips()}${priceNote()}`;
+  if (state.mineFlat) {
+    const list = [...rows].sort(mineCompare);
+    html += `
+    <section class="card chart-group">
+      <div class="cg-head"><b>ทุกกลุ่ม</b><span class="muted small">${list.length} ตัว · เปลี่ยนแปลง ${esc(label)}</span></div>
+      ${list.map(rowHtml).join('')}
     </section>`;
+  } else {
+    for (const g of groups) {
+      const list = rows.filter((r) => r.g.id === g.id).sort(mineCompare);
+      if (!list.length) continue;
+      html += `
+    <section class="card chart-group" style="--gc:${esc(g.color)}">
+      <div class="cg-head"><i class="dot"></i><b>${esc(g.name)}</b><span class="muted small">เปลี่ยนแปลง ${esc(label)}</span></div>
+      ${list.map(rowHtml).join('')}
+    </section>`;
+    }
   }
-  return html + '<p class="muted small center">ป้าย 🟢/⚪/🟡/🔴 = คะแนนวิเคราะห์ (⚖ = สัญญาณขัดกัน) · แตะที่หุ้นเพื่อดูกราฟ ข่าว และผลวิเคราะห์ละเอียด</p>';
+  return html + '<p class="muted small center">ป้าย 🟢/⚪/🟡/🔴 = คะแนนวิเคราะห์ (⚖ = สัญญาณขัดกัน) · แตะปุ่มเรียงที่เลือกอยู่ซ้ำเพื่อสลับ ↓/↑ · แตะที่หุ้นเพื่อดูกราฟ ข่าว และผลวิเคราะห์ละเอียด</p>';
 }
 
 // หุ้นน่าสนใจ — โหลดจากเน็ตทุกครั้งที่เปิด (เก็บไว้ 10 นาที) ไม่มีเน็ต = ไม่แสดง
-const WATCH_BASIS = [['score', 'คะแนน'], ['d', 'วันนี้'], ['w', '1 สัปดาห์'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']];
+const WATCH_BASIS = [['score', 'คะแนน'], ['name', 'ชื่อ A–Z'], ['d', 'วันนี้'], ['w', '1 สัปดาห์'], ['m', '1 เดือน'], ['y', '1 ปี'], ['y5', '5 ปี']];
 // ป้ายคะแนนวิเคราะห์ข้างรหัสหุ้น เช่น 🟢 79 · ⚖ = สัญญาณขัดกัน · – = ข้อมูลน้อยเกินจะวิเคราะห์
 function scoreChip(sym) {
   const a = analysisFor(sym);
@@ -378,14 +422,14 @@ function renderWatch() {
   const basis = state.watchBasis;
   return `
     <div class="watch-search"><input type="search" class="watch-q" value="${esc(state.watchQ)}" placeholder="ค้นหารหัสหรือชื่อ เช่น ANT, Apple" aria-label="ค้นหาหุ้น" autocomplete="off" enterkeyhint="search"></div>
-    <div class="range-chips" role="group" aria-label="เทียบการเปลี่ยนแปลง">${WATCH_BASIS.map(([k, l]) => `<button class="chip ${basis === k ? 'on' : ''}" data-act="wbasis" data-id="${k}">${l}</button>`).join('')}</div>
+    <div class="range-chips" role="group" aria-label="เทียบการเปลี่ยนแปลง">${WATCH_BASIS.map(([k, l]) => `<button class="chip ${basis === k ? 'on' : ''}" data-act="wbasis" data-id="${k}">${l}${basis === k ? sortArrow(state.watchDir) : ''}</button>`).join('')}</div>
     <div id="watch-list">${watchListHtml(data)}</div>
     <p class="muted small center">กราฟย่อ = 1 ปีล่าสุด · แตะเพื่อดูกราฟเต็ม และเพิ่มเข้าพอร์ตได้</p>`;
 }
 
 const normQ = (q) => String(q || '').trim().toLowerCase();
 function watchRow(it, basis, mine) {
-  const v = it.chg?.[basis === 'score' ? 'd' : basis] ?? null; // เรียงตามคะแนน → แสดง % วันนี้
+  const v = it.chg?.[basis === 'score' || basis === 'name' ? 'd' : basis] ?? null; // เรียงตามคะแนน/ชื่อ → แสดง % วันนี้
   const sp = Array.isArray(it.sp) && it.sp.length > 1 ? { t: it.sp.map((_, i) => i), p: it.sp.map(Number) } : null;
   return `
         <button class="cg-row" data-act="sym-open" data-sym="${esc(it.s)}">
@@ -399,8 +443,20 @@ function watchListHtml(data) {
   const owned = new Set(D().stocks.map((s) => s.symbol.toUpperCase()));
   const basis = state.watchBasis;
   const basisLabel = WATCH_BASIS.find((b) => b[0] === basis)[1];
-  const sortText = basis === 'score' ? 'เรียงตามคะแนนวิเคราะห์ (ตัวเลขขวา = % วันนี้)' : `เรียงตามการเปลี่ยนแปลง${basisLabel}`;
-  const byChg = basis === 'score' ? (a, b) => watchScore(b) - watchScore(a) : (a, b) => (b.chg?.[basis] ?? -Infinity) - (a.chg?.[basis] ?? -Infinity);
+  const dirText = basis === 'name' ? (state.watchDir === 'asc' ? 'A→Z' : 'Z→A') : state.watchDir === 'asc' ? 'น้อยไปมาก' : 'มากไปน้อย';
+  const sortText = (basis === 'score' ? 'เรียงตามคะแนนวิเคราะห์' : basis === 'name' ? 'เรียงตามชื่อ' : `เรียงตามการเปลี่ยนแปลง${basisLabel}`) + ` ${dirText}` + (basis === 'score' || basis === 'name' ? ' (ตัวเลขขวา = % วันนี้)' : '');
+  // แตะปุ่มที่เลือกอยู่ซ้ำ = สลับทิศ (ค่าว่างอยู่ท้ายเสมอ)
+  const dirW = state.watchDir === 'asc' ? 1 : -1;
+  const valOf = (it) => (basis === 'score' ? (analysisFor(it.s)?.score ?? null) : basis === 'name' ? String(it.s).toUpperCase() : it.chg?.[basis] ?? null);
+  const byChg = (a, b) => {
+    const va = valOf(a);
+    const vb = valOf(b);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    if (basis === 'name') return (va < vb ? -1 : va > vb ? 1 : 0) * dirW; // ↑ = A→Z
+    return dirW * (va - vb);
+  };
   const q = normQ(state.watchQ);
   // ค้นหา: รวมทุกหมวด รวมหุ้นที่มีในพอร์ต (ติดป้าย) — ตัวที่รหัสตรงเป๊ะขึ้นก่อน
   if (q) {
@@ -425,7 +481,7 @@ function watchListHtml(data) {
       ${hits.map((it) => watchRow(it, basis, owned.has(String(it.s).toUpperCase()))).join('')}
     </section>`;
   }
-  let html = `<p class="muted small">ไม่รวมหุ้นที่มีในพอร์ตแล้ว (ค้นหาเพื่อดูได้) · ${esc(sortText)} มากไปน้อย · ป้าย 🟢/⚪/🟡/🔴 = คะแนนวิเคราะห์ · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>`;
+  let html = `<p class="muted small">ไม่รวมหุ้นที่มีในพอร์ตแล้ว (ค้นหาเพื่อดูได้) · ${esc(sortText)} · ป้าย 🟢/⚪/🟡/🔴 = คะแนนวิเคราะห์ · ข้อมูล ${esc(thDateTime(data.updatedAt))}</p>`;
   for (const c of data.cats || []) {
     const items = (c.items || []).filter((it) => !owned.has(String(it.s).toUpperCase())).sort(byChg);
     if (!items.length) continue;
@@ -1617,11 +1673,23 @@ document.addEventListener('click', async (e) => {
       toast(`ใส่ยอดให้ ${n} ตัวแล้ว — ติ๊ก ☐ ตัวที่ซื้อ แล้วกดบันทึก`, { ms: 5000 });
       break;
     }
+    case 'mine-sort':
+      if (state.mineSort === id && id !== 'order') state.mineDir = state.mineDir === 'asc' ? 'desc' : 'asc';
+      else state.mineDir = id === 'name' ? 'asc' : 'desc';
+      state.mineSort = id;
+      render();
+      break;
+    case 'mine-flat':
+      state.mineFlat = !state.mineFlat;
+      render();
+      break;
     case 'period':
       state.period = id;
       render();
       break;
     case 'wbasis':
+      if (state.watchBasis === id) state.watchDir = state.watchDir === 'asc' ? 'desc' : 'asc';
+      else state.watchDir = id === 'name' ? 'asc' : 'desc';
       state.watchBasis = id;
       render();
       break;
