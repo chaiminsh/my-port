@@ -20,7 +20,7 @@ const NAMES = {
   'THB=X': 'ดอลลาร์สหรัฐ (USD/THB)',
   'TH-GOLD': 'ทองคำแท่งไทย 96.5% (ประมาณ)',
   'BTC-USD': 'บิตคอยน์ (BTC/USD)',
-  'BTC-THB': 'บิตคอยน์ (BTC/THB)',
+  'BTC-THB': 'บิตคอยน์ (BTC/THB · Bitkub)',
 };
 // ตัวที่คำนวณเป็นเงินบาทเอง: id → [ตัวตั้ง (USD), ตัวคูณ] — × USD/THB × ตัวคูณ
 const SYNTH = { 'TH-GOLD': ['GC=F', null], 'BTC-THB': ['BTC-USD', 1] };
@@ -183,8 +183,62 @@ for (const sym of symbols) {
   await sleep(150);
 }
 
-// ราคาเป็นเงินบาทที่คำนวณเอง: ทองไทยโดยประมาณ / BTC/THB — จับคู่กับ USD/THB ของวัน/เดือน/เวลาเดียวกัน
+// ---------- BTC/THB จาก Bitkub (API สาธารณะ ไม่ต้องใช้ key) ----------
+// รายวันตั้งแต่ 2018 + ทุก 30 นาที 5 วันล่าสุด · วันที่ตามเวลาไทย · ราคาล่าสุดจาก ticker
+async function bitkubHistory(resolution, fromSec) {
+  const url = `https://api.bitkub.com/tradingview/history?symbol=BTC_THB&resolution=${resolution}&from=${fromSec}&to=${Math.floor(Date.now() / 1000)}`;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (my-port price updater)' } });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const j = await res.json();
+      if (j.s !== 'ok' || !Array.isArray(j.t) || !Array.isArray(j.c) || j.t.length < 2) throw new Error('bitkub: ' + (j.s || 'no data'));
+      return j;
+    } catch (e) {
+      if (attempt === 3) throw e;
+      await sleep(1500 * attempt);
+    }
+  }
+}
+async function fromBitkub() {
+  const toDay = dayInZone('Asia/Bangkok');
+  const d = await bitkubHistory('1D', 1514764800); // 2018-01-01
+  const dailyRaw = [];
+  for (let i = 0; i < d.t.length; i++) if (Number.isFinite(d.c[i]) && d.c[i] > 0) dailyRaw.push([toDay(d.t[i]), r2(d.c[i])]);
+  // ราคาล่าสุดจาก ticker (ถ้าได้) แทนแท่งวันนี้
+  let at = Math.floor(Date.now() / 1000);
+  try {
+    const tk = await (await fetch('https://api.bitkub.com/api/v3/market/ticker?sym=btc_thb')).json();
+    const last = Number(Array.isArray(tk) ? tk[0]?.last : NaN);
+    if (Number.isFinite(last) && last > 0) {
+      const today = toDay(at);
+      if (dailyRaw.length && dailyRaw[dailyRaw.length - 1][0] === today) dailyRaw[dailyRaw.length - 1][1] = r2(last);
+      else dailyRaw.push([today, r2(last)]);
+    }
+  } catch { /* ใช้แท่งล่าสุดแทน */ }
+  const daily5y = dailyRaw.filter((p) => p[0] >= dailyRaw[dailyRaw.length - 1][0] - 1830);
+  const monthly = lastPer(dailyRaw, monthKey); // รายเดือนจากรายวัน (ตั้งแต่ 2018)
+  const t = build('BTC-THB', daily5y, monthly, { currency: 'THB', regularMarketTime: at });
+  try {
+    const i = await bitkubHistory('30', Math.floor(Date.now() / 1000) - 6 * 86400);
+    const pts = [];
+    for (let k = 0; k < i.t.length; k++) if (Number.isFinite(i.c[k]) && i.c[k] > 0) pts.push([Math.round((i.t[k] / 86400) * 1e5) / 1e5, r2(i.c[k]), toDay(i.t[k])]);
+    t.intraday = intradayOf(pts);
+  } catch { /* ไม่มีระหว่างวัน */ }
+  return t;
+}
+let bitkubOk = false;
+try {
+  built['BTC-THB'] = await fromBitkub();
+  bitkubOk = true;
+  console.log('\nBTC/THB: Bitkub ok (' + built['BTC-THB'].daily.length + ' วัน)');
+} catch (e) {
+  console.log('\nBTC/THB: Bitkub ไม่สำเร็จ (' + e.message + ') → ใช้ค่าคำนวณ BTC-USD × USD/THB');
+}
+
+// ราคาเป็นเงินบาทที่คำนวณเอง: ทองไทยโดยประมาณ / BTC/THB (สำรองเมื่อ Bitkub ไม่ได้) — จับคู่กับ USD/THB ของวัน/เดือน/เวลาเดียวกัน
 for (const [id, [srcSym, f]] of Object.entries(SYNTH)) {
+  if (id === 'BTC-THB' && bitkubOk) continue;
   const g = built[srcSym];
   const fx = built['THB=X'];
   if (!g || !fx) continue;

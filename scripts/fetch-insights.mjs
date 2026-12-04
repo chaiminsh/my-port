@@ -1,4 +1,5 @@
-// ดึง "ข้อมูลเชิงลึก" ของหุ้น/ETF ทุกตัวใน owned + watch (ไม่รวม macro) แล้วเขียน data/insights.json ให้แอป
+// ดึง "ข้อมูลเชิงลึก" ของหุ้น/ETF ทุกตัวใน owned + watch แล้วเขียน data/insights.json ให้แอป
+// + ทอง / ค่าเงินบาท / Bitcoin (รายการ MACRO ด้านล่าง — fund = null, ค้นข่าวด้วยคำค้นที่กำหนดเอง)
 // รันโดย GitHub Actions (หรือรันเอง: node scripts/fetch-insights.mjs) — ใช้แค่ของในตัว Node (ไม่มี npm)
 //
 // ต่อ 1 ตัวได้:
@@ -9,6 +10,7 @@
 //   wiki  ยอดเปิดอ่านหน้า Wikipedia เฉลี่ยต่อวัน 7 / 30 วัน (ตัวแทนความสนใจของคนทั่วไป)
 //   tone  โทนข่าวรวมจากพาดหัว (นับคำบวก/ลบแบบหยาบๆ)
 // ชื่อหน้า Wikipedia ของแต่ละตัวเก็บที่ data/wiki-map.json (commit ใน git, แก้มือได้ — สคริปต์ไม่เขียนทับค่าที่มีอยู่)
+// ส่วน MACRO กำหนดชื่อหน้า Wikipedia ไว้ในสคริปต์เลย (ไม่ใช้ wiki-map.json)
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -29,10 +31,17 @@ const GAP = 250; // เว้นระหว่างคำขอไปยัง
 // ชื่อที่ตัดคำท้ายแล้วยังค้นข่าวไม่ดี → กำหนดเอง
 const NAME_OVERRIDE = { SPCX: 'SpaceX', XYZ: 'Block Inc', 'BRK-B': 'Berkshire Hathaway', GOOGL: 'Alphabet', V: 'Visa', MA: 'Mastercard', TSM: 'TSMC', AMD: 'AMD', MSTR: 'MicroStrategy' };
 
+// ทอง / ค่าเงิน / คริปโต: ดึงครั้งเดียวต่อกลุ่ม แล้วเขียนลงทุก key ใน keys (ไม่มี fund, ไม่ใช้ข่าว Yahoo)
+const MACRO = [
+  { keys: ['TH-GOLD', 'GC=F'], name: 'ทองคำ', th: 'ราคาทองคำ', en: 'gold price', wiki: 'Gold as an investment' },
+  { keys: ['THB=X'], name: 'ค่าเงินบาท', th: 'ค่าเงินบาท', en: 'Thai baht dollar', wiki: 'Thai baht' },
+  { keys: ['BTC-THB', 'BTC-USD'], name: 'Bitcoin', th: 'บิตคอยน์', en: 'Bitcoin price', wiki: 'Bitcoin' },
+];
+
 // ---------- คำบอกโทนพาดหัวข่าว (ค่าประมาณหยาบๆ จากการนับคำ ไม่ใช่การวิเคราะห์ภาษาจริง) ----------
-const EN_POS = ['beat', 'beats', 'surge', 'surges', 'soar', 'soars', 'record', 'upgrade', 'upgraded', 'rally', 'rallies', 'jump', 'jumps', 'gain', 'gains', 'growth', 'strong', 'bullish', 'outperform', 'raises', 'raised', 'profit', 'wins', 'approval', 'approved', 'breakthrough', 'buy rating', 'top pick', 'rebound'];
-const EN_NEG = ['miss', 'misses', 'plunge', 'plunges', 'fall', 'falls', 'drop', 'drops', 'slump', 'downgrade', 'downgraded', 'cut', 'cuts', 'lawsuit', 'sued', 'probe', 'investigation', 'recall', 'weak', 'bearish', 'loss', 'losses', 'layoff', 'layoffs', 'warning', 'warns', 'decline', 'declines', 'sell-off', 'selloff', 'crash', 'fraud', 'tumble', 'tumbles'];
-const TH_POS = ['พุ่ง', 'ทะยาน', 'กำไร', 'เติบโต', 'ทุบสถิติ', 'แนะนำซื้อ', 'ปรับเพิ่ม', 'ฟื้น', 'บวก', 'ขึ้นแรง', 'ดีกว่าคาด', 'นิวไฮ'];
+const EN_POS = ['beat', 'beats', 'surge', 'surges', 'soar', 'soars', 'record', 'upgrade', 'upgraded', 'rally', 'rallies', 'jump', 'jumps', 'gain', 'gains', 'growth', 'strong', 'bullish', 'outperform', 'raises', 'raised', 'profit', 'wins', 'approval', 'approved', 'breakthrough', 'buy rating', 'top pick', 'rebound', 'all-time high', 'all time high'];
+const EN_NEG = ['miss', 'misses', 'plunge', 'plunges', 'fall', 'falls', 'drop', 'drops', 'slump', 'downgrade', 'downgraded', 'cut', 'cuts', 'lawsuit', 'sued', 'probe', 'investigation', 'recall', 'weak', 'bearish', 'loss', 'losses', 'layoff', 'layoffs', 'warning', 'warns', 'decline', 'declines', 'sell-off', 'selloff', 'crash', 'fraud', 'tumble', 'tumbles', 'slides'];
+const TH_POS = ['พุ่ง', 'ทะยาน', 'กำไร', 'เติบโต', 'ทุบสถิติ', 'แนะนำซื้อ', 'ปรับเพิ่ม', 'ฟื้น', 'บวก', 'ขึ้นแรง', 'ดีกว่าคาด', 'นิวไฮ', 'ทำสถิติสูงสุด'];
 const TH_NEG = ['ร่วง', 'ดิ่ง', 'ขาดทุน', 'ฟ้อง', 'สอบสวน', 'ลดลง', 'ปลดพนักงาน', 'เตือน', 'ทรุด', 'ถล่ม', 'ต่ำกว่าคาด', 'ติดลบ', 'ดิ่งหนัก'];
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const enRe = (w) => new RegExp('(^|[^a-z0-9])' + escRe(w) + '($|[^a-z0-9])', 'i'); // ทั้งคำ (fall ≠ shortfall)
@@ -168,7 +177,7 @@ try {
 } catch { /* ยังไม่มีไฟล์ */ }
 let wikiMapChanged = false;
 
-const stat = { fund: 0, fundNull: 0, yahooNews: 0, googleTh: 0, googleEn: 0, wiki: 0, wikiLookup: 0, failed: [] };
+const stat = { fund: 0, fundNull: 0, yahooNews: 0, googleTh: 0, googleEn: 0, wiki: 0, wikiLookup: 0, failed: [], macroFailed: [] };
 
 // ---------- Yahoo quoteSummary (ต้องมี cookie + crumb) ----------
 let auth = null; // { cookie, crumb }
@@ -356,10 +365,21 @@ async function doSymbol(sym) {
   if (yn) stat.yahooNews++;
   if (th || en || yn || wk.ok) ok = true;
 
-  // รวมข่าวทุกแหล่ง ตัดซ้ำตามพาดหัว
+  process.stdout.write(ok ? '.' : 'x');
+  if (!ok) return null;
+  return {
+    name,
+    fund: qs.ok ? qs.fund : previous[sym]?.fund ?? null, // ขอ Yahoo ไม่ได้รอบนี้ → ใช้ตัวเลขเดิม
+    ...mergeNews([th, yn, en], en),
+    wiki: wk.wiki,
+  };
+}
+
+// รวมข่าวทุกแหล่ง ตัดซ้ำตามพาดหัว → { news, buzz, tone } (buzz นับจาก Google News อังกฤษ)
+function mergeNews(lists, en) {
   const seen = new Set();
   const all = [];
-  for (const n of [...cleanNews(th), ...cleanNews(yn), ...cleanNews(en)]) {
+  for (const n of lists.flatMap(cleanNews)) {
     const k = normTitle(n.title);
     if (!k || seen.has(k)) continue;
     seen.add(k);
@@ -375,20 +395,29 @@ async function doSymbol(sym) {
     const ts = en.map((n) => n.t).filter((t) => Number.isFinite(t));
     buzz = { n7: ts.filter((t) => t >= NOW - 7 * DAY).length, n30: ts.filter((t) => t >= NOW - 30 * DAY).length };
   }
-
-  process.stdout.write(ok ? '.' : 'x');
-  if (!ok) return null;
-  return {
-    name,
-    fund: qs.ok ? qs.fund : previous[sym]?.fund ?? null, // ขอ Yahoo ไม่ได้รอบนี้ → ใช้ตัวเลขเดิม
-    news,
-    buzz,
-    wiki: wk.wiki,
-    tone: all.length ? { score: r2((pos - neg) / Math.max(1, pos + neg)), pos, neg } : null,
-  };
+  return { news, buzz, tone: all.length ? { score: r2((pos - neg) / Math.max(1, pos + neg)), pos, neg } : null };
 }
 
-const results = await Promise.all(symbols.map((s) => doSymbol(s).catch(() => null)));
+// ทอง / ค่าเงิน / คริปโต: Google News ไทย + อังกฤษ ตามคำค้นที่กำหนด + Wikipedia ตามชื่อหน้าที่กำหนด
+async function doMacro(m) {
+  const [th, en, wiki] = await Promise.all([
+    qGoogle(() => googleNews(m.th, true)),
+    qGoogle(() => googleNews(m.en, false)),
+    qWiki(() => wikiViews(m.wiki)),
+  ]);
+  if (th) stat.googleTh++;
+  if (en) stat.googleEn++;
+  if (wiki) stat.wiki++;
+  const ok = !!(th || en || wiki);
+  process.stdout.write(ok ? '.' : 'x');
+  if (!ok) return null;
+  return { name: m.name, fund: null, ...mergeNews([th, en], en), wiki };
+}
+
+const [results, macroResults] = await Promise.all([
+  Promise.all(symbols.map((s) => doSymbol(s).catch(() => null))),
+  Promise.all(MACRO.map((m) => doMacro(m).catch(() => null))),
+]);
 
 // ---------- ทำความสะอาดของเดิม (กันไฟล์เก่าที่รูปแบบเพี้ยน) ----------
 function sanitizeEntry(e) {
@@ -425,14 +454,31 @@ symbols.forEach((sym, i) => {
   }
 });
 
+// macro ไม่นับรวมใน fresh — ดึงไม่ได้ไม่ทำให้ทั้งรอบล้ม (ใช้ของเดิมแทนเหมือนหุ้น)
+let macroFresh = 0;
+const macroKeys = MACRO.flatMap((m) => m.keys);
+MACRO.forEach((m, i) => {
+  for (const key of m.keys) {
+    if (macroResults[i]) {
+      out[key] = sanitizeEntry(macroResults[i]);
+      macroFresh++;
+    } else {
+      stat.macroFailed.push(key);
+      const p = sanitizeEntry(previous[key]);
+      if (p) out[key] = p;
+    }
+  }
+});
+
 if (wikiMapChanged) {
   const sorted = Object.fromEntries(Object.keys(wikiMap).sort().map((k) => [k, wikiMap[k]]));
   await writeFile(MAP_FILE, JSON.stringify(sorted, null, 2) + '\n');
 }
 
 const secs = Math.round((Date.now() - startedAt) / 1000);
-console.log(`\nok ${fresh}/${symbols.length} ใน ${secs} วินาที · fund ${stat.fund} (ไม่มีข้อมูล ${stat.fundNull})${auth ? '' : ' [ไม่มี crumb]'} · ข่าว Yahoo ${stat.yahooNews} · Google ไทย ${stat.googleTh} · Google อังกฤษ ${stat.googleEn} · wiki ${stat.wiki} (ค้นชื่อหน้าใหม่ ${stat.wikiLookup})`);
+console.log(`\nok ${fresh}/${symbols.length} ใน ${secs} วินาที · fund ${stat.fund} (ไม่มีข้อมูล ${stat.fundNull})${auth ? '' : ' [ไม่มี crumb]'} · ข่าว Yahoo ${stat.yahooNews} · Google ไทย ${stat.googleTh} · Google อังกฤษ ${stat.googleEn} · wiki ${stat.wiki} (ค้นชื่อหน้าใหม่ ${stat.wikiLookup}) · macro ${macroFresh}/${macroKeys.length}`);
 if (stat.failed.length) console.log('ดึงไม่ได้เลย (ใช้ของเดิม): ' + stat.failed.join(', '));
+if (stat.macroFailed.length) console.log('macro ดึงไม่ได้ (ใช้ของเดิม): ' + stat.macroFailed.join(', '));
 
 if (!fresh) {
   console.error('ดึงข้อมูลเชิงลึกไม่ได้เลย — ไม่เขียนทับ insights.json');

@@ -5,7 +5,7 @@ import * as prices from './prices.js';
 import * as analysis from './analysis.js';
 import { sparkline, lineChart, attachCharts, pctText, dirClass, money } from './chart.js';
 
-const APP_VERSION = '1.14.1';
+const APP_VERSION = '1.15.0';
 const COLORS = ['#ff5a5f', '#ffb020', '#6c4bff', '#3ddc84', '#29b6f6', '#ff7ac6', '#a0e75a', '#9a9aa3'];
 
 const state = {
@@ -385,7 +385,7 @@ function scoreChip(sym) {
   const a = analysisFor(sym);
   if (!a) return '<i class="sc-chip none" title="ข้อมูลน้อยเกินจะวิเคราะห์">–</i>';
   const L = analysis.LEVELS[a.level];
-  return `<i class="sc-chip lv-${a.level}" title="${L.label} · คะแนน ${a.score}/100${a.mixed ? ' · สัญญาณขัดกัน' : ''}">${L.icon} ${a.score}${a.mixed ? ' ⚖' : ''}</i>`;
+  return `<i class="sc-chip lv-${a.level}" title="${a.levelLabel || L.label} · คะแนน ${a.score}/100${a.mixed ? ' · สัญญาณขัดกัน' : ''}">${L.icon} ${a.score}${a.mixed ? ' ⚖' : ''}</i>`;
 }
 const watchScore = (it) => analysisFor(it.s)?.score ?? -Infinity;
 const watchOffline = (why) =>
@@ -518,7 +518,7 @@ function renderMacro() {
       .join('');
     html += `
     <button class="card macro" data-act="sym-open" data-sym="${esc(sym)}">
-      <div class="m-head"><b>${esc(x.name || sym)}</b><span class="muted small">${esc(thDateTime(x.q.at * 1000))}</span></div>
+      <div class="m-head"><b>${esc(x.name || sym)} ${scoreChip(sym)}</b><span class="muted small">${esc(thDateTime(x.q.at * 1000))}</span></div>
       <div class="m-body">
         <div>
           <div class="m-big">${big}</div>
@@ -563,16 +563,23 @@ function refreshChartBox() {
 
 /* ---------- วิเคราะห์ ---------- */
 const DIR_TEXT = { up: '↗ ขาขึ้น', down: '↘ ขาลง', side: '→ ไซด์เวย์' };
+const FX_DIR_TEXT = { up: '↗ ดอลลาร์แข็งขึ้น', down: '↘ ดอลลาร์อ่อนลง', side: '→ ทรงตัว' };
+const dirText = (a) => (a.kind === 'fx' ? FX_DIR_TEXT : DIR_TEXT)[a.direction];
 const CONF_TEXT = { high: 'ความมั่นใจสูง', mid: 'ความมั่นใจกลาง', low: 'ความมั่นใจต่ำ' };
 const analysisStamp = () => (prices.updatedAt() || '') + '|' + (prices.insightsUpdatedAt() || '');
 const analysisFor = (sym) => {
   if (!prices.ready()) return null;
   const k = String(sym).toUpperCase();
-  return prices.info(k) ? analysis.analyze(k, prices.info(k), analysisStamp(), prices.insight(k)) : null;
+  if (!prices.info(k)) return null;
+  if (analysis.ASSET_KIND[k]) return analysis.analyzeAsset(k, prices.info(k), analysisStamp(), prices.insight(k), { info: prices.info });
+  return analysis.analyze(k, prices.info(k), analysisStamp(), prices.insight(k));
 };
 const analysisOf = (s) => analysisFor(s.symbol);
 const newsDate = (t) => (t ? new Date(t * 1000).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) : '');
-const levelBadge = (a) => (a ? `<span class="lv lv-${a.level}">${analysis.LEVELS[a.level].icon} ${analysis.LEVELS[a.level].label}</span>` : '<span class="lv">ไม่มีข้อมูล</span>');
+const lvLabel = (a) => a.levelLabel || analysis.LEVELS[a.level].label;
+const levelBadge = (a) => (a ? `<span class="lv lv-${a.level}">${analysis.LEVELS[a.level].icon} ${lvLabel(a)}</span>` : '<span class="lv">ไม่มีข้อมูล</span>');
+const ASSET_TITLE = { 'TH-GOLD': 'ทองไทย 96.5%', 'GC=F': 'ทองโลก', 'THB=X': 'USD/THB', 'BTC-THB': 'BTC/THB (Bitkub)' };
+const symTitle = (sym) => ASSET_TITLE[String(sym).toUpperCase()] || sym;
 
 // ---------- ประวัติคะแนน (เก็บวันละ 1 ค่าต่อหุ้น ในข้อมูลของผู้ใช้) ----------
 const dayKey = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
@@ -654,7 +661,6 @@ function partsTableHtml(parts) {
 
 // ส่วนสรุปผลวิเคราะห์ในหน้าหุ้น/หน้าดูหุ้นอื่น + ข่าว
 function sheetNewsHtml(sym, sid = null) {
-  if (MACRO.includes(String(sym).toUpperCase())) return ''; // ทอง/ค่าเงิน/BTC ไม่ใช่หุ้น — ไม่ให้คะแนนซื้อขาย
   const a = analysisFor(sym);
   if (!a) return '';
   return `
@@ -670,7 +676,6 @@ function sheetNewsHtml(sym, sid = null) {
 
 // หน้าต่างรายละเอียดผลวิเคราะห์
 function openAnalysisSheet(sym, sid = null) {
-  if (MACRO.includes(String(sym).toUpperCase())) return;
   const a = analysisFor(sym);
   if (!a) return toast('ยังไม่มีข้อมูลราคาของหุ้นนี้');
   const info = prices.info(sym);
@@ -680,14 +685,14 @@ function openAnalysisSheet(sym, sid = null) {
   const owned = D().stocks.some((x) => x.symbol.toUpperCase() === String(sym).toUpperCase());
   const canAdd = !owned && !MACRO.includes(sym);
   openSheet(`
-    <h3>${esc(sym)} <small class="muted">${esc(s?.description || info?.name || '')}</small></h3>
+    <h3>${esc(symTitle(sym))} <small class="muted">${esc(s?.description || info?.name || '')}</small></h3>
     <div class="ad-top lvb-${a.level}">
       <div class="ad-score"><b>${a.score}</b><small>/100</small>${a.rawScore !== a.score ? `<em class="ad-raw">ก่อนปรับ ${a.rawScore}</em>` : ''}</div>
       <div class="ad-meta">
-        <div>${levelBadge(a)} <span class="an-dir dir-${a.direction}">${DIR_TEXT[a.direction]}</span></div>
+        <div>${levelBadge(a)} <span class="an-dir dir-${a.direction}">${dirText(a)}</span></div>
         <div class="ad-split">
-          <span>ราคา <b>${a.priceScore}</b><small> (${a.weights.price}%)</small></span>
-          ${a.fundScore != null ? `<span>พื้นฐาน &amp; ข่าว <b>${a.fundScore}</b><small> (${a.weights.fund}%)</small></span>` : '<span class="muted">ไม่มีข้อมูลพื้นฐาน — ใช้คะแนนราคา</span>'}
+          <span>${a.kind === 'fx' ? 'ดัชนีจังหวะแลกเงิน' : 'ราคา'} <b>${a.priceScore}</b><small> (${a.weights.price}%)</small></span>
+          ${a.fundScore != null ? `<span>พื้นฐาน &amp; ข่าว <b>${a.fundScore}</b><small> (${a.weights.fund}%)</small></span>` : a.kind === 'fx' ? '' : a.kind ? '<span class="muted">ไม่มีงบการเงิน — ใช้ราคาอย่างเดียว</span>' : '<span class="muted">ไม่มีข้อมูลพื้นฐาน — ใช้คะแนนราคา</span>'}
         </div>
         <div class="muted small">${esc(a.confidence.text)}${ago7 != null || ago30 != null ? ` · คะแนนเมื่อ ${[ago7 != null ? `7 วันก่อน ${ago7}` : null, ago30 != null ? `30 วันก่อน ${ago30}` : null].filter(Boolean).join(', ')}` : ''}</div>
       </div>
@@ -709,14 +714,14 @@ function openAnalysisSheet(sym, sid = null) {
     </section>
 
     <section>
-      <h4>คะแนนราคา <b>${a.priceScore}</b>/100</h4>
+      <h4>${a.kind === 'fx' ? 'คะแนนจังหวะแลกดอลลาร์' : 'คะแนนราคา'} <b>${a.priceScore}</b>/100</h4>
       ${partsTableHtml(a.priceParts)}
     </section>
 
     <section>
-      <h4>คะแนนพื้นฐาน &amp; ข่าว ${a.fundScore != null ? `<b>${a.fundScore}</b>/100` : '<span class="muted">— ไม่นับ</span>'}</h4>
+      ${a.kind ? '' : `<h4>คะแนนพื้นฐาน &amp; ข่าว ${a.fundScore != null ? `<b>${a.fundScore}</b>/100` : '<span class="muted">— ไม่นับ</span>'}</h4>
       ${a.fundScore != null && a.fundCoverage < 100 ? `<p class="muted small">คิดจากส่วนที่มีข้อมูล ${a.fundCoverage} จาก 100 แล้วเทียบเป็น 100</p>` : ''}
-      ${partsTableHtml(a.fundParts)}
+      ${partsTableHtml(a.fundParts)}`}
     </section>
 
     ${a.notes.length ? `<section><h4>ข้อสังเกตเพิ่มเติม</h4><ul class="an-reasons">${a.notes.map((r) => `<li class="r-${r.tone}">${esc(r.text)}</li>`).join('')}</ul></section>` : ''}
@@ -790,7 +795,8 @@ function renderAnalysis() {
   if (!prices.ready()) return '<div class="card empty"><div class="empty-ic">⏳</div><p>กำลังโหลดราคา… (ต้องมีเน็ตครั้งแรก)</p></div>';
   const plan = D().plan || store.defaultPlan();
   const all = groups.flatMap((g) => stocksOf(g.id).map((s) => ({ s, g, a: analysisOf(s) })));
-  recordScores(all);
+  const assets = MACRO.map((sym) => ({ sym, a: analysisFor(sym) })).filter((x) => x.a);
+  recordScores([...all, ...assets.map((x) => ({ s: { symbol: x.sym }, a: x.a }))]);
   const flagged = all.filter((x) => x.a && x.a.level === 'review');
   const mixedList = all.filter((x) => x.a && x.a.mixed && x.a.level !== 'review');
 
@@ -866,6 +872,25 @@ function renderAnalysis() {
     </section>`;
   }).join('')}
 
+  ${assets.length ? `
+  <section class="card an-group asset-group">
+    <div class="cg-head"><b>ทอง · ค่าเงิน · BTC</b><span class="muted small">ไม่อยู่ในแผนงบ</span></div>
+    <p class="muted small">ใช้ราคาอย่างเดียว (ไม่มีงบการเงิน/นักวิเคราะห์) · USD/THB = จังหวะแลกดอลลาร์ไปซื้อหุ้นสหรัฐ (100 = ดอลลาร์ถูกสุดเทียบอดีต)</p>
+    ${assets
+      .map(({ sym, a }) => `
+      <button class="an-card lvb-${a.level}" data-act="an-open" data-sym="${esc(sym)}" data-sid="">
+        <div class="an-head">
+          <span class="an-sym"><b>${esc(symTitle(sym))}</b><small>${esc(prices.info(sym)?.name || '')}</small></span>
+          <span class="an-score"><span><b>${a.score}</b><small>/100</small></span>${scoreChangeHtml(sym, a.score)}</span>
+        </div>
+        <div class="an-bar"><i style="width:${a.score}%"></i></div>
+        <div class="an-sub">${levelBadge(a)}<span class="an-dir dir-${a.direction}">${dirText(a)}</span></div>
+        <div class="an-guide-line">${esc(a.guidance.title)}</div>
+        <div class="an-foot muted small"><span>${a.kind === 'fx' ? 'จังหวะแลกเงิน' : 'คะแนนราคา'}</span><span>รายละเอียด ›</span></div>
+      </button>`)
+      .join('')}
+  </section>` : ''}
+
   <details class="card an-help">
     <summary><b>คะแนนคิดยังไง</b> <span class="muted small">▾</span></summary>
     <ul class="muted small">
@@ -877,6 +902,8 @@ function renderAnalysis() {
       <li><b>แผนงบ "ตามผลวิเคราะห์"</b> แบ่งตามสถานะก่อนเสมอ: 🟢 &gt; ⚪ &gt; 🟡 &gt; 🔴 แล้วค่อยดูคะแนนภายในสถานะเดียวกัน</li>
       <li>⚖ สัญญาณขัดกัน = ราคาอ่อน (&lt; 40 หรือขาลงที่ย่อตัวลึก) แต่พื้นฐานดี (≥ 70) · หรือราคาแรง (≥ 60) แต่พื้นฐานอ่อน (≤ 35)</li>
       <li><b>ความสนใจ</b> (จำนวนข่าว, คนเข้าดู Wikipedia) แสดงเป็นข้อมูลประกอบ ไม่ได้นำมาคิดคะแนน</li>
+      <li><b>ทอง / BTC</b> = คะแนนราคาอย่างเดียว (BTC ใช้เกณฑ์ความผันผวน/การย่อตัวที่หลวมกว่า เพราะคริปโตแกว่งแรงกว่าหุ้นมาก) · ราคา BTC จาก Bitkub</li>
+      <li><b>USD/THB</b> = จังหวะแลกดอลลาร์: เทียบเรทกับช่วง 1 ปี (60) และ 5 ปี (40) — ยิ่งดอลลาร์ถูกเทียบอดีต คะแนนยิ่งสูง ไม่ใช่การพยากรณ์ค่าเงิน</li>
       <li>ระบบจำคะแนนวันละครั้ง เพื่อแสดงว่าดีขึ้น/แย่ลงจาก 7 และ 30 วันก่อน</li>
       <li>ราคาอัปเดตทุก ~3 ชั่วโมง · ข่าว/พื้นฐานวันละครั้ง${prices.insightsUpdatedAt() ? ` (ล่าสุด ${esc(thDateTime(prices.insightsUpdatedAt()))})` : ''} · ที่มา Yahoo Finance, Google News, Wikipedia</li>
       <li>ข้อจำกัด: ไม่รู้ราคาที่คุณซื้อจริง/จำนวนหุ้น จึงไม่ได้ดูกำไร-ขาดทุนของคุณ · โทนข่าวดูจากคำในหัวข่าว ไม่ได้อ่านเนื้อหา</li>

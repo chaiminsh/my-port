@@ -64,7 +64,7 @@ export function analyze(sym, info, stamp = '', ins = null) {
   return res;
 }
 
-function compute(info, ins) {
+function compute(info, ins, opts = {}) {
   if (!info || !Array.isArray(info.p) || info.p.length < 8) return null;
   if (!info.p.every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0)) return null; // ข้อมูลเสีย → ไม่วิเคราะห์
   const cur = info.cur || 'USD';
@@ -111,8 +111,8 @@ function compute(info, ins) {
   }
   const momV = 0.5 * clamp01(((r52 ?? r13 ?? 0) + 0.2) / 0.7) + 0.5 * clamp01(((r13 ?? 0) + 0.1) / 0.3);
   const longV = cagr == null ? 0.5 : clamp01((cagr + 0.05) / 0.3);
-  const ddV = clamp01(1 + dd / 0.5);
-  const volV = clamp01(1 - (vol - 0.2) / 0.6);
+  const ddV = clamp01(1 + dd / (opts.ddSpan || 0.5)); // หุ้น: ย่อ 50% = 0 · คริปโต: ย่อ 70% = 0
+  const volV = clamp01(1 - (vol - (opts.volLo ?? 0.2)) / (opts.volSpan || 0.6)); // หุ้น: 20%→เต็ม 80%→0 · คริปโต: 40%→เต็ม 120%→0
   const toneOf = (v) => (v >= 0.66 ? 'good' : v <= 0.33 ? 'bad' : 'mid');
   const priceParts = [
     { label: 'แนวโน้ม', max: 30, v: trendV, note: trendNote },
@@ -363,4 +363,143 @@ export function allocate(items, budget, { method = 'equal', excludeReview = fals
   for (let k = 0; rest > 0; k = (k + 1) % order.length, rest--) floor[order[k][1]]++;
   pool.forEach((x, i) => out.set(x.id, floor[i]));
   return out;
+}
+
+// ======================= ทอง / ค่าเงิน / BTC =======================
+// ไม่มีงบการเงิน/นักวิเคราะห์ → ใช้ราคาอย่างเดียว · ค่าเงินใช้มุม "จังหวะแลกดอลลาร์ไปซื้อหุ้นสหรัฐ" แทนการให้คะแนนลงทุน
+export const ASSET_KIND = { 'TH-GOLD': 'gold', 'GC=F': 'gold', 'THB=X': 'fx', 'BTC-THB': 'crypto' };
+const FX_LEVELS = {
+  strong: { label: 'จังหวะดี: ดอลลาร์ถูก', icon: '🟢' },
+  ok: { label: 'ค่าเงินปกติ', icon: '⚪' },
+  watch: { label: 'ดอลลาร์ค่อนข้างแพง', icon: '🟡' },
+  review: { label: 'ดอลลาร์แพง', icon: '🔴' },
+};
+
+// ctx = { info(sym) } ใช้ดึงข้อมูลตัวอื่น (เช่น ทองไทย = ทองโลก × ค่าเงิน)
+export function analyzeAsset(sym, info, stamp = '', ins = null, ctx = {}) {
+  const key = 'asset|' + sym + '|' + stamp;
+  if (cache.has(key)) return cache.get(key);
+  const kind = ASSET_KIND[sym];
+  let res = null;
+  if (kind === 'fx') res = computeFx(info, ins);
+  else if (kind === 'gold' || kind === 'crypto') res = computeTrendAsset(sym, kind, info, ins, ctx);
+  cache.set(key, res);
+  return res;
+}
+
+function computeTrendAsset(sym, kind, info, ins, ctx) {
+  const crypto = kind === 'crypto';
+  const a = compute(info, null, crypto ? { volLo: 0.4, volSpan: 0.8, ddSpan: 0.7 } : {});
+  if (!a) return null;
+  const m = a.metrics;
+  const cur = info.cur || 'USD';
+  const titles = crypto
+    ? { strong: 'แนวโน้มดี — สะสมได้ตามแผน (ในสัดส่วนที่รับความผันผวนได้)', ok: 'สะสมตามแผนได้ตามปกติ', watch: 'ชะลอการซื้อเพิ่ม — ทยอยทีละน้อย หรือพักรอบนี้', review: 'แนวโน้มอ่อนแอ — หยุดซื้อเพิ่ม และพิจารณาลดสัดส่วนถ้าเกินที่รับได้' }
+    : { strong: 'แนวโน้มดี — สะสมได้ตามแผน', ok: 'สะสมตามแผนได้ตามปกติ', watch: 'ชะลอการซื้อเพิ่ม — ทยอยทีละน้อย หรือพักรอบนี้', review: 'แนวโน้มอ่อนแอ — หยุดซื้อเพิ่มชั่วคราว รอให้แนวโน้มกลับก่อน' };
+  const notes = [];
+  if (sym === 'TH-GOLD' && ctx.info) {
+    // แยกที่มา: ทองไทย ≈ ทองโลก × ค่าเงินบาท
+    const g = ctx.info('GC=F');
+    const fx = ctx.info('THB=X');
+    for (const [k, label] of [['m', '1 เดือน'], ['y', '1 ปี']]) {
+      // chg ใน prices.json เป็นหน่วย % (เช่น -9.13) → แปลงเป็นสัดส่วนก่อนใช้ pct()
+      const th = num(info.chg?.[k]) != null ? info.chg[k] / 100 : null;
+      const gw = num(g?.chg?.[k]) != null ? g.chg[k] / 100 : null;
+      const fr = num(fx?.chg?.[k]) != null ? fx.chg[k] / 100 : null;
+      if (th == null || gw == null || fr == null) continue;
+      const fxText = Math.abs(fr) < 0.002 ? 'ค่าเงินแทบไม่เปลี่ยน' : fr > 0 ? `บาทอ่อน ${pct(fr)} (ช่วยดันราคาทองไทย)` : `บาทแข็ง ${pct(fr)} (กดราคาทองไทย)`;
+      notes.push({ tone: th >= 0 ? 'good' : 'bad', text: `${label}: ทองไทย ${pct(th)} มาจาก ทองโลก ${pct(gw)} · ${fxText}` });
+    }
+    notes.push({ tone: 'mid', text: 'ราคาทองไทยเป็นค่าประมาณจาก ทองโลก × ค่าเงินบาท (96.5%) อาจต่างจากราคาสมาคมค้าทองคำเล็กน้อย' });
+  }
+  if (kind === 'gold') notes.push({ tone: 'mid', text: 'ทองไม่มีเงินปันผล ราคาขึ้นกับดอกเบี้ย ค่าเงินดอลลาร์ และความกังวลของตลาด — คนนิยมถือไว้กระจายความเสี่ยงจากหุ้น' });
+  if (crypto) {
+    notes.push({ tone: 'bad', text: 'คริปโตแกว่งแรงกว่าหุ้นมาก — ราคาลง 50% ขึ้นไปเคยเกิดขึ้นหลายครั้ง ควรใช้เงินที่รับความเสี่ยงได้ และถือในสัดส่วนน้อยของพอร์ต' });
+    notes.push({ tone: 'mid', text: 'ราคาจากกระดาน Bitkub (บาท) — ไม่มีงบการเงินหรือนักวิเคราะห์ ใช้ราคาอย่างเดียว' });
+  }
+  if (a.short) notes.push({ tone: 'mid', text: 'ข้อมูลราคาน้อย — ให้น้ำหนักผลวิเคราะห์นี้น้อยลง' });
+  // คริปโต: คำอธิบายความผันผวนเทียบเกณฑ์คริปโต (ไม่ใช่เกณฑ์หุ้น)
+  const priceParts = crypto ? a.priceParts.map((x) => (x.label === 'ความผันผวน' ? { ...x, note: `~${Math.round(m.vol * 100)}% ต่อปี (เกณฑ์คริปโต: ~40% = ปกติ · 120% = สูงมาก)` } : x)) : a.priceParts;
+  return {
+    ...a,
+    priceParts,
+    kind,
+    guidance: { ...a.guidance, title: titles[a.level] },
+    notes: [...notes, ...a.notes],
+    confidence: a.short ? a.confidence : { level: 'mid', text: `กลาง — ใช้ราคาอย่างเดียว (${crypto ? 'คริปโตไม่มีงบการเงิน' : 'ทองไม่มีงบการเงิน'})` },
+    interest: interestOf(ins),
+    news: newsOf(ins),
+    cur,
+  };
+}
+
+// ค่าเงิน USD/THB: ยิ่งดอลลาร์ถูก (บาทแข็ง) เทียบช่วง 1 ปี / 5 ปี ยิ่งเป็นจังหวะดีในการแลกเงินไปซื้อหุ้นสหรัฐ
+function computeFx(info, ins) {
+  if (!info || !Array.isArray(info.p) || info.p.length < 30) return null;
+  if (!info.p.every((x) => typeof x === 'number' && Number.isFinite(x) && x > 0)) return null;
+  const p = info.p;
+  const n = p.length;
+  const last = p[n - 1];
+  const y1 = p.slice(-52);
+  const lo1 = Math.min(...y1);
+  const hi1 = Math.max(...y1);
+  const lo5 = Math.min(...p);
+  const hi5 = Math.max(...p);
+  const pos = (lo, hi) => (hi > lo ? (last - lo) / (hi - lo) : 0.5); // 0 = ต่ำสุดในช่วง (ดอลลาร์ถูกสุด)
+  const p1 = pos(lo1, hi1);
+  const p5 = pos(lo5, hi5);
+  const sma10 = sma(p, 10);
+  const sma40 = sma(p, 40);
+  const parts = [
+    { label: 'เทียบช่วง 1 ปี', max: 60, v: 1 - p1, note: `1 USD = ${last.toFixed(2)} บาท อยู่ที่ ${Math.round(p1 * 100)}% ของช่วง ${lo1.toFixed(2)}–${hi1.toFixed(2)} (0% = ดอลลาร์ถูกสุดในรอบปี)` },
+    { label: 'เทียบช่วง 5 ปี', max: 40, v: 1 - p5, note: `อยู่ที่ ${Math.round(p5 * 100)}% ของช่วง ${lo5.toFixed(2)}–${hi5.toFixed(2)}` },
+  ].map((x) => ({ ...x, pts: Math.round(x.max * x.v), tone: x.v >= 0.66 ? 'good' : x.v <= 0.33 ? 'bad' : 'mid' }));
+  const score = parts.reduce((t, x) => t + x.pts, 0);
+  const level = score >= 70 ? 'strong' : score >= 50 ? 'ok' : score >= 28 ? 'watch' : 'review';
+  const trend = sma10 != null && sma40 != null ? (last > sma40 && sma10 > sma40 ? 'up' : last < sma40 && sma10 < sma40 ? 'down' : 'side') : 'side';
+  const titles = {
+    strong: 'บาทแข็ง ดอลลาร์ถูกกว่าปกติ — จังหวะดีถ้าจะแลกเงินไปซื้อหุ้นสหรัฐ',
+    ok: 'ค่าเงินอยู่ในช่วงปกติ — แลกเงินตามแผนได้',
+    watch: 'ดอลลาร์ค่อนข้างแพง — ทยอยแลกตามแผน ไม่ต้องแลกก้อนใหญ่',
+    review: 'ดอลลาร์แพงกว่าปกติมาก — ถ้าไม่รีบ อาจรอ หรือทยอยแลกทีละน้อย',
+  };
+  const steps = [];
+  if (trend === 'up') steps.push('ช่วงนี้ดอลลาร์กำลังแข็งขึ้น (บาทอ่อนลง) — ถ้าต้องแลก ทยอยแลกดีกว่ารอให้แพงขึ้นอีก');
+  else if (trend === 'down') steps.push('ช่วงนี้ดอลลาร์กำลังอ่อนลง (บาทแข็งขึ้น) — ถ้าไม่รีบ อาจได้เรทดีขึ้นอีก');
+  else steps.push('ค่าเงินยังไม่มีทิศทางชัด — แลกตามแผนปกติ');
+  steps.push('หุ้นสหรัฐที่ถืออยู่: ถ้าบาทอ่อน มูลค่าเป็นบาทจะเพิ่มขึ้น · ถ้าบาทแข็ง มูลค่าเป็นบาทจะลดลง (แม้ราคาหุ้นไม่เปลี่ยน)');
+  const levels = [
+    { label: 'เรทล่าสุด', v: last },
+    { label: 'เส้นค่าเฉลี่ย 40 สัปดาห์', v: sma40 },
+    { label: 'ต่ำสุดรอบ 1 ปี (ดอลลาร์ถูกสุด)', v: lo1 },
+    { label: 'สูงสุดรอบ 1 ปี (ดอลลาร์แพงสุด)', v: hi1 },
+    { label: 'ต่ำสุดรอบ 5 ปี', v: lo5 },
+    { label: 'สูงสุดรอบ 5 ปี', v: hi5 },
+  ]
+    .filter((x) => x.v != null)
+    .map((x) => ({ ...x, text: x.v.toFixed(2) + ' บาท', diff: x.label === 'เรทล่าสุด' ? null : pct(x.v / last - 1) }));
+  return {
+    kind: 'fx',
+    score,
+    rawScore: score,
+    priceScore: score,
+    fundScore: null,
+    fundCoverage: 0,
+    weights: { price: 100, fund: 0 },
+    level,
+    levelLabel: FX_LEVELS[level].label,
+    levelNote: null,
+    direction: trend,
+    short: false,
+    mixed: null,
+    confidence: { level: 'mid', text: 'กลาง — เทียบเรทกับช่วง 1 ปี / 5 ปีที่ผ่านมา ไม่ได้พยากรณ์อนาคต' },
+    priceParts: parts,
+    fundParts: [],
+    guidance: { title: titles[level], steps, levels },
+    notes: [{ tone: 'mid', text: 'คะแนนนี้คือ "จังหวะแลกดอลลาร์" (100 = ดอลลาร์ถูกสุดเมื่อเทียบอดีต) ไม่ใช่คำแนะนำให้ลงทุนในค่าเงิน' }],
+    metrics: { last, sma10, sma40 },
+    interest: interestOf(ins),
+    news: newsOf(ins),
+    cur: 'THB',
+  };
 }
